@@ -6,7 +6,7 @@ from core.services.input_v51 import (
 
 
 class Command(BaseCommand):
-    help = "Inicializa las referencias globales sin reemplazar reglas existentes."
+    help = "Inicializa las reglas del modelo y actualiza sus precios y costos de referencia."
 
     def add_arguments(self, parser):
         parser.add_argument("archivo")

@@ -6,16 +6,16 @@ from django.db import connection, transaction, models
 
 from core.models import (
     CompatibilidadCultivoSuelo,
-    ConfiguracionCultivoUsuario,
-    Costo,
     Cultivo,
     Lote,
     Planificacion,
 )
 from core.services.authorization import require_authenticated
+from core.services.costos import costos_para_usuario
+from core.services.cultivos import cultivos_habilitados_para_usuario
 from core.services.limites import limites_para_usuario
 from core.services.optimization_inputs import build_pyomo_input_data
-from core.services.planificacion_escenario import validar_seleccion, congelar_entradas
+from core.services.planificacion_escenario import BARBECHO, validar_seleccion, congelar_entradas
 
 
 def _hay_combinacion_de_superficies(lotes, objetivo):
@@ -40,15 +40,13 @@ def _validar_lotes_habilitados(actor):
             "Debe habilitar al menos un lote para ejecutar la planificación."
         )
 
-    if not ConfiguracionCultivoUsuario.objects.filter(
-        usuario=actor, habilitado_optimizacion=True,
-    ).exists():
+    cultivos_habilitados = cultivos_habilitados_para_usuario(actor)
+    if not cultivos_habilitados.exclude(BARBECHO).exists():
         raise ValidationError("Debe habilitar al menos un cultivo para ejecutar la planificación.")
 
-    if Costo.objects.filter(
-        usuario=actor, configurado=False,
-        cultivo__configuraciones_usuario__usuario=actor,
-        cultivo__configuraciones_usuario__habilitado_optimizacion=True,
+    if costos_para_usuario(actor).filter(
+        configurado=False,
+        cultivo__in=cultivos_habilitados,
     ).exists():
         raise ValidationError("Hay precios o costos pendientes de revisar para los cultivos habilitados.")
 
@@ -59,8 +57,7 @@ def _validar_lotes_habilitados(actor):
     )
     limites = limites_para_usuario(actor).filter(
         min_ha__gt=0,
-        cultivo__configuraciones_usuario__usuario=actor,
-        cultivo__configuraciones_usuario__habilitado_optimizacion=True,
+        cultivo__in=cultivos_habilitados,
     ).select_related("cultivo", "campania")
 
     minimos_por_campania = {}
@@ -111,8 +108,8 @@ def _validar_lotes_habilitados(actor):
 
 
 def _validar_escenario(actor, escenario, data):
-    pendientes = Costo.objects.filter(
-        usuario=actor, configurado=False, cultivo_id__in=escenario["cultivos"],
+    pendientes = costos_para_usuario(actor).filter(
+        configurado=False, cultivo_id__in=escenario["cultivos"],
     ).filter(models.Q(campania_id__in=escenario["campanias"]) | models.Q(campania__isnull=True))
     pendientes = pendientes.filter(models.Q(lote_id__in=escenario["lotes"]) | models.Q(lote__isnull=True))
     if pendientes.exists():

@@ -5,12 +5,15 @@ from math import isfinite
 from typing import Dict, Tuple, Any
 
 from django.core.exceptions import ValidationError
+from django.contrib.auth import get_user_model
 from django.core.paginator import Paginator
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Exists, F, OuterRef, Q, Value
+from django.db.models.functions import Coalesce
 
 from core.models import Campania, ConfiguracionCultivoUsuario, Costo, Cultivo, Lote, TipoCosto, TipoSuelo
 from core.services.authorization import require_authenticated, require_editor
+from core.services.arrendamientos import completar_arrendamientos
 from core.services.orden_lotes import ordenar_por_codigo_lote
 
 # Componentes oficiales del costo de siembra desagregado
@@ -23,6 +26,24 @@ COMPONENTES_SIEMBRA = (
 )
 
 COMPONENTES_SIEMBRA_SET = frozenset(COMPONENTES_SIEMBRA)
+ARRENDAMIENTO_CODES = ("frc", "vr")
+
+
+def costos_para_usuario(usuario):
+    """Resuelve un valor por clave: personal revisado, referencia o pendiente."""
+    require_authenticated(usuario)
+    # La campaña nula identifica un único valor para todas las campañas.
+    misma_clave = Costo.objects.filter(
+        cultivo_id=OuterRef("cultivo_id"), tipo_costo_id=OuterRef("tipo_costo_id"),
+        lote__isnull=True,
+    ).alias(campania_clave=Coalesce(F("campania_id"), Value(0))).filter(
+        campania_clave=Coalesce(OuterRef("campania_id"), Value(0)),
+    )
+    referencia = misma_clave.filter(es_referencia=True)
+    personal = misma_clave.filter(usuario=usuario, configurado=True)
+    propios = Q(usuario=usuario) & (Q(configurado=True) | Q(lote__isnull=False) | ~Exists(referencia))
+    heredados = Q(es_referencia=True) & ~Q(tipo_costo__codigo__in=ARRENDAMIENTO_CODES) & ~Exists(personal)
+    return Costo.objects.filter(propios | heredados)
 
 
 def calcular_costo_siembra(valores: Dict[str, float]) -> float:
@@ -85,11 +106,21 @@ def actualizar_costos(actor, valores, *, cultivo_id=None, habilitar=False):
             ) from exc
 
     with transaction.atomic():
-        costos_by_id = Costo.objects.filter(usuario=actor).in_bulk([pk for pk, _ in updates])
+        get_user_model().objects.select_for_update().get(pk=actor.pk)
+        costos_by_id = costos_para_usuario(actor).in_bulk([pk for pk, _ in updates])
         changed = 0
         for pk, value in updates:
             costo = costos_by_id.get(pk)
             if costo is None:
+                continue
+            if costo.es_referencia:
+                if costo.valor != value:
+                    Costo.objects.update_or_create(
+                        usuario=actor, cultivo_id=costo.cultivo_id, tipo_costo_id=costo.tipo_costo_id,
+                        campania_id=costo.campania_id, lote=None,
+                        defaults={"valor": value, "configurado": True},
+                    )
+                    changed += 1
                 continue
             if costo.valor != value:
                 costo.valor = value
@@ -103,7 +134,7 @@ def actualizar_costos(actor, valores, *, cultivo_id=None, habilitar=False):
         if cultivo is not None:
             preparar_costos_cultivo(actor, cultivo)
             pendientes = contar_costos_pendientes(cultivo, actor)
-            if not cultivo.costo_set.filter(usuario=actor).exists():
+            if not costos_para_usuario(actor).filter(cultivo=cultivo).exists():
                 raise ValidationError("Inicializá el modelo y configurá los costos antes de habilitar el cultivo.")
             if not pendientes:
                 ConfiguracionCultivoUsuario.objects.update_or_create(
@@ -114,10 +145,10 @@ def actualizar_costos(actor, valores, *, cultivo_id=None, habilitar=False):
     return ActualizacionCostos(changed, pendientes, cultivo_habilitado)
 
 
-def consultar_costos(usuario, *, selected_tipo="", selected_campania="", selected_cultivo="", selected_page="1", selected_arrendamiento_page="1"):
+def consultar_costos(usuario, *, selected_tipo="", selected_campania="", selected_cultivo="", selected_page="1", selected_arrendamiento_page="1", solo_pendientes=False):
     require_authenticated(usuario)
     costos = (
-        Costo.objects.filter(usuario=usuario).select_related("cultivo", "tipo_costo", "campania", "lote")
+        costos_para_usuario(usuario).select_related("cultivo", "tipo_costo", "campania", "lote")
         .exclude(BARBECHO_COST_Q)
     )
     costos = ordenar_por_codigo_lote(costos, campo="lote__codigo", antes=(
@@ -130,6 +161,8 @@ def consultar_costos(usuario, *, selected_tipo="", selected_campania="", selecte
         costos = costos.filter(campania_id=selected_campania)
     if selected_cultivo:
         costos = costos.filter(cultivo_id=selected_cultivo)
+    if solo_pendientes:
+        costos = costos.filter(configurado=False)
 
     tipo_seleccionado_codigo = (
         TipoCosto.objects.filter(pk=selected_tipo)
@@ -138,8 +171,6 @@ def consultar_costos(usuario, *, selected_tipo="", selected_campania="", selecte
         if selected_tipo
         else None
     )
-    show_costos_arrendamiento = tipo_seleccionado_codigo in {"frc", "vr"}
-    show_costos_generales = not show_costos_arrendamiento
     costos_generales = costos.exclude(tipo_costo__codigo__in=("frc", "vr"))
     costos_arrendamiento = costos.filter(tipo_costo__codigo__in=("frc", "vr"))
     paginator = Paginator(costos_generales, 7)
@@ -154,8 +185,8 @@ def consultar_costos(usuario, *, selected_tipo="", selected_campania="", selecte
         "paginator": paginator,
         "arrendamiento_page_obj": arrendamiento_page_obj,
         "arrendamiento_paginator": arrendamiento_paginator,
-        "show_costos_generales": show_costos_generales,
-        "show_costos_arrendamiento": show_costos_arrendamiento,
+        "show_costos_generales": paginator.count > 0 if solo_pendientes else tipo_seleccionado_codigo not in {"frc", "vr"},
+        "show_costos_arrendamiento": tipo_seleccionado_codigo in {"frc", "vr"} or (not selected_tipo and arrendamiento_paginator.count > 0),
         "tipo_seleccionado_codigo": tipo_seleccionado_codigo,
     }
 
@@ -165,7 +196,7 @@ def consultar_totales_siembra(usuario, *, tipo_seleccionado_codigo, selected_cam
     totales_siembra = []
     if tipo_seleccionado_codigo in (None, *COMPONENTES_SIEMBRA):
         componentes = (
-            Costo.objects.filter(usuario=usuario, tipo_costo__codigo__in=COMPONENTES_SIEMBRA)
+            costos_para_usuario(usuario).filter(tipo_costo__codigo__in=COMPONENTES_SIEMBRA)
             .exclude(BARBECHO_COST_Q)
             .select_related("cultivo", "tipo_costo", "campania")
         )
@@ -223,15 +254,21 @@ def obtener_cultivo(cultivo_id):
 
 def contar_costos_pendientes(cultivo, usuario):
     require_authenticated(usuario)
-    return cultivo.costo_set.filter(usuario=usuario, configurado=False).count() if cultivo else 0
+    return costos_para_usuario(usuario).filter(cultivo=cultivo, configurado=False).count() if cultivo else 0
 
 
 def preparar_costos_cultivo(usuario, cultivo):
-    """Crea únicamente las entradas faltantes del propietario, pendientes de revisión."""
+    """Crea únicamente las entradas faltantes del propietario, usando referencia del Excel si existe."""
     require_editor(usuario)
     tipos = {obj.codigo: obj for obj in TipoCosto.objects.all()}
     campanias = list(Campania.objects.all())
     lotes = list(Lote.objects.filter(usuario=usuario))
+    referencias = {
+        (tipo_id, campania_id): valor
+        for tipo_id, campania_id, valor in Costo.objects.filter(
+            es_referencia=True, cultivo=cultivo,
+        ).values_list("tipo_costo_id", "campania_id", "valor")
+    }
     for codigo in ("tf", "scp", "st", "fsp", *COMPONENTES_SIEMBRA, "hc", "cp", "cst", "clt", "frc", "vr"):
         if codigo not in tipos:
             continue
@@ -242,10 +279,17 @@ def preparar_costos_cultivo(usuario, cultivo):
         else:
             combinations = [(campania, None) for campania in campanias]
         for campania, lote in combinations:
+            clave_ref = (tipos[codigo].pk, campania.pk if campania else None)
+            if lote is None and clave_ref in referencias:
+                continue
+            en_ref = lote is not None and clave_ref in referencias
             Costo.objects.get_or_create(
                 usuario=usuario, cultivo=cultivo, tipo_costo=tipos[codigo],
                 campania=campania, lote=lote,
-                defaults={"valor": 0.0, "configurado": False},
+                defaults={
+                    "valor": referencias[clave_ref] if en_ref else 0.0,
+                    "configurado": en_ref,
+                },
             )
 
 
@@ -257,11 +301,4 @@ def anio_base_costos():
 
 def preparar_arrendamientos_lote(usuario, lote):
     require_editor(usuario)
-    for config in ConfiguracionCultivoUsuario.objects.filter(usuario=usuario):
-        for tipo in TipoCosto.objects.filter(codigo__in=("frc", "vr")):
-            for campania in Campania.objects.all():
-                Costo.objects.get_or_create(
-                    usuario=usuario, cultivo=config.cultivo, tipo_costo=tipo,
-                    campania=campania, lote=lote,
-                    defaults={"valor": 0.0, "configurado": False},
-                )
+    completar_arrendamientos(Lote.objects.filter(pk=lote.pk, usuario=usuario))

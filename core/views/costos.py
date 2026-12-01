@@ -4,9 +4,9 @@ from django.core.exceptions import ValidationError
 from django.shortcuts import render
 
 from accounts.roles import has_editor_access
-from core.models import ConfiguracionCultivoUsuario
 from core.presentation import economia
 from core.services import costos
+from core.services.cultivos import cultivos_habilitados_para_usuario
 from core.services.economic_indicators import build_economic_indicators
 
 
@@ -42,6 +42,7 @@ def _filtros_costos(params, *, default_tab="detalle", saved_comparisons=None):
     selected_arrendamiento_page = params.get("arrendamiento_page", "1")
     return {
         "selected_tab": selected_tab,
+        "solo_pendientes": params.get("pendientes") == "1",
         "selected_tipo": selected_tipo,
         "selected_campania": selected_campania,
         "selected_cultivo": selected_cultivo,
@@ -64,6 +65,7 @@ def _actualizar_costos(request, cultivo_id):
     valores = {
         key.removeprefix("costo_"): value.strip().replace(",", ".")
         for key, value in request.POST.items() if key.startswith("costo_")
+        and value != request.POST.get(f"original_{key}")
     }
     try:
         resultado = costos.actualizar_costos(
@@ -77,7 +79,8 @@ def _actualizar_costos(request, cultivo_id):
         messages.error(request, f"Todavía faltan revisar {resultado.pendientes} valores antes de habilitar el cultivo.")
     elif resultado.cultivo_habilitado is not None:
         messages.success(request, f"Cultivo {resultado.cultivo_habilitado.codigo} habilitado para optimización.")
-    messages.success(request, f"Se actualizaron {resultado.modificados} valores de precios y costos.")
+    if valores:
+        messages.success(request, "Se guardaron los valores ingresados.")
     return resultado
 
 
@@ -85,7 +88,7 @@ def _contexto_costos(usuario, filtros, cultivo):
     listado = costos.consultar_costos(usuario, **{
         key: filtros[key] for key in (
             "selected_tipo", "selected_campania", "selected_cultivo",
-            "selected_page", "selected_arrendamiento_page",
+            "selected_page", "selected_arrendamiento_page", "solo_pendientes",
         )
     })
     tipo_codigo = listado.pop("tipo_seleccionado_codigo")
@@ -122,7 +125,7 @@ def _contexto_costos(usuario, filtros, cultivo):
             filtros["selected_tab"] == "margenes" and filtros["mb_view"] == "lista"
         ) or (filtros["selected_tab"] == "indiferencia" and filtros["ri_view"] == "lista"),
         "show_costo_cultivo_help": tipo_codigo in costos.COMPONENTES_SIEMBRA,
-        "totales_siembra": costos.consultar_totales_siembra(
+        "totales_siembra": [] if filtros["solo_pendientes"] else costos.consultar_totales_siembra(
             usuario,
             tipo_seleccionado_codigo=tipo_codigo,
             selected_campania=filtros["selected_campania"],
@@ -162,9 +165,9 @@ def costo_list(request):
     if cultivo is not None:
         if has_editor_access(request.user):
             costos.preparar_costos_cultivo(request.user, cultivo)
-        cultivo.habilitado_optimizacion = ConfiguracionCultivoUsuario.objects.filter(
-            usuario=request.user, cultivo=cultivo, habilitado_optimizacion=True,
-        ).exists()
+        cultivo.habilitado_optimizacion = cultivos_habilitados_para_usuario(
+            request.user
+        ).filter(pk=cultivo.pk).exists()
     if request.method == "POST":
         resultado = _actualizar_costos(request, cultivo.pk if cultivo else None)
         if resultado is not None and resultado.cultivo_habilitado is not None:

@@ -2,23 +2,24 @@ from core.models import (
     Campania,
     CampaniaHistorica,
     CompatibilidadCultivoSuelo,
-    Costo,
     Cultivo,
     HistorialLoteCultivo,
     ImpactoRotacion,
     Lote,
     LimiteSuperficieCultivoCampania,
     NivelAntiguedad,
-    RendimientoCultivoSuelo,
     SecuenciaPermitida,
     SetupCultivo,
     SlotSiembra,
     TipoCosto,
 )
 from core.services.limites import limites_para_usuario
+from core.services.costos import costos_para_usuario
+from core.services.cultivos import cultivos_habilitados_para_usuario
 from core.services.authorization import require_authenticated
 from django.db.models import Q
 from core.services.orden_lotes import ordenar_por_codigo_lote
+from core.services.rendimientos import rendimientos_para_usuario
 
 
 def build_pyomo_input_data(usuario, *, escenario=None):
@@ -29,10 +30,7 @@ def build_pyomo_input_data(usuario, *, escenario=None):
         lotes_habilitados = lotes_habilitados.filter(pk__in=escenario["lotes"])
     j = list(lotes_habilitados.values_list("codigo", flat=True))
 
-    cultivos = Cultivo.objects.filter(
-        configuraciones_usuario__usuario=usuario,
-        configuraciones_usuario__habilitado_optimizacion=True,
-    )
+    cultivos = cultivos_habilitados_para_usuario(usuario)
     if escenario is not None:
         cultivos = Cultivo.objects.filter(
             Q(pk__in=escenario["cultivos"]) | Q(pk=escenario["barbecho_id"])
@@ -102,14 +100,14 @@ def build_pyomo_input_data(usuario, *, escenario=None):
 
     from core.services.costos import COMPONENTES_SIEMBRA
 
-    component_dicts = [
-        _build_costo_dict(code, requires_campania=True, requires_lote=False, usuario=usuario)
+    component_dicts = {
+        f"{code}_dict": _build_costo_dict(code, requires_campania=True, requires_lote=False, usuario=usuario)
         for code in COMPONENTES_SIEMBRA
-    ]
+    }
     sc_dict = {
         (cultivo, campania): sum(
             values.get((cultivo, campania), 0.0)
-            for values in component_dicts
+            for values in component_dicts.values()
         )
         for cultivo in i
         for campania in c
@@ -182,11 +180,9 @@ def build_pyomo_input_data(usuario, *, escenario=None):
     }
 
     # ── Rendimientos ──────────────────────────────────────────────────
-    y_max_dict = {}
-    for obj in RendimientoCultivoSuelo.objects.select_related(
-        "cultivo", "tipo_suelo"
-    ):
-        y_max_dict[(obj.tipo_suelo.codigo, obj.cultivo.codigo)] = obj.valor
+    y_max_dict = rendimientos_para_usuario(
+        usuario, cultivos, campos=("tipo_suelo__codigo", "cultivo__codigo"),
+    )
 
     # ── Impacto de rotación ───────────────────────────────────────────
     red_dict = {}
@@ -238,6 +234,7 @@ def build_pyomo_input_data(usuario, *, escenario=None):
         else:
             key = (lote.codigo, lote.tipo_suelo.codigo)
             ep_dict[key], py_dict[key] = 1.0, 1.0
+    s = sorted(set(s) | {suelo for _, suelo in ep_dict})
 
     data = {
         "ep_dict": ep_dict,
@@ -259,6 +256,7 @@ def build_pyomo_input_data(usuario, *, escenario=None):
         "sueloj": sueloj,
         "fsp_dict": fsp_dict,
         "sc_dict": sc_dict,
+        **component_dicts,
         "hc_dict": hc_dict,
         "frc_dict": frc_dict,
         "vr_dict": vr_dict,
@@ -293,6 +291,7 @@ def build_pyomo_input_data(usuario, *, escenario=None):
             "tf_dict": [i], "scp_dict": [i], "st_dict": [i],
             "setup_dict": [i, i], "ar_dict": [i, i], "sueloi_dict": [i, s],
             "red_dict": [data["i_hist"], i], "y_max_dict": [s, i],
+            **{key: [i, c] for key in component_dicts},
         }
         for name, axes in domains.items():
             data[name] = {key: value for key, value in data[name].items()
@@ -302,7 +301,7 @@ def build_pyomo_input_data(usuario, *, escenario=None):
 
 
 def _build_costo_dict(tipo_codigo, requires_campania, requires_lote, *, usuario):
-    costos = Costo.objects.filter(usuario=usuario, tipo_costo__codigo=tipo_codigo).select_related(
+    costos = costos_para_usuario(usuario).filter(tipo_costo__codigo=tipo_codigo).select_related(
         "cultivo", "campania", "lote"
     )
     if requires_lote:

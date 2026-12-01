@@ -6,6 +6,7 @@ from .lotes import lote_list, lote_create, lote_update, lote_toggle, lote_histor
 from .cultivos import cultivo_list, cultivo_create, cultivo_delete, cultivo_desactivar
 from .costos import costo_list
 from .planificaciones import planificacion_list, ejecutar_optimizacion, planificacion_status, planificacion_status_partial, planificacion_limites_update, planificacion_configuracion, planificacion_datos
+from .planificaciones import planificacion_parametros
 
 __all__ = [
     "login_view",
@@ -26,6 +27,7 @@ __all__ = [
     "planificacion_list",
     "planificacion_configuracion",
     "planificacion_datos",
+    "planificacion_parametros",
     "ejecutar_optimizacion",
     "planificacion_status",
     "planificacion_status_partial",

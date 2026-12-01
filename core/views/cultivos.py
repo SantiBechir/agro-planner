@@ -10,23 +10,24 @@ from django.views.decorators.http import require_POST
 
 from accounts.roles import editor_required
 from core.models import ConfiguracionCultivoUsuario, Cultivo, TipoSuelo
-from core.services.cultivos import crear_cultivo, eliminar_cultivo
+from core.services.cultivos import crear_cultivo, cultivos_habilitados_para_usuario, eliminar_cultivo
+from core.services.costos import costos_para_usuario
 
 logger = logging.getLogger(__name__)
 
 
 @login_required(login_url="login")
 def cultivo_list(request, form_data=None, open_modal=False):
+    costos_visibles = Q(costo__pk__in=costos_para_usuario(request.user).values("pk"))
+    pendientes = costos_visibles & Q(costo__configurado=False)
     cultivos = (
         Cultivo.objects.exclude(
             Q(codigo__icontains="BARBECHO") | Q(nombre__icontains="BARBECHO")
         )
         .annotate(
-            costos_totales=Count("costo", filter=Q(costo__usuario=request.user)),
-            costos_pendientes=Count(
-                "costo",
-                filter=Q(costo__usuario=request.user, costo__configurado=False),
-            ),
+            costos_totales=Count("costo", filter=costos_visibles),
+            costos_pendientes=Count("costo", filter=pendientes),
+            arrendamientos_pendientes=Count("costo", filter=pendientes & Q(costo__tipo_costo__codigo__in=("frc", "vr"))),
         )
         .prefetch_related("rendimientocultivosuelo_set__tipo_suelo")
         .order_by("codigo")
@@ -39,9 +40,9 @@ def cultivo_list(request, form_data=None, open_modal=False):
     for suelo in tipos_suelo:
         suelo.form_value = form_data.get(f"rendimiento_{suelo.id}", "")
 
-    habilitados = set(ConfiguracionCultivoUsuario.objects.filter(
-        usuario=request.user, habilitado_optimizacion=True,
-    ).values_list("cultivo_id", flat=True))
+    habilitados = set(
+        cultivos_habilitados_para_usuario(request.user).values_list("pk", flat=True)
+    )
     for cultivo in cultivos:
         cultivo.habilitado_optimizacion = cultivo.pk in habilitados
         # Calcular fechas de inicio y fin asumiendo campaña del 01/06 al 31/05 del año siguiente
@@ -107,9 +108,10 @@ def cultivo_create(request):
 @require_POST
 def cultivo_desactivar(request, pk):
     cultivo = get_object_or_404(Cultivo, pk=pk)
-    ConfiguracionCultivoUsuario.objects.filter(
+    ConfiguracionCultivoUsuario.objects.update_or_create(
         usuario=request.user, cultivo=cultivo,
-    ).update(habilitado_optimizacion=False)
+        defaults={"habilitado_optimizacion": False},
+    )
     messages.success(request, f"Cultivo {cultivo.nombre} deshabilitado para tus planificaciones.")
     return cultivo_list(request)
 

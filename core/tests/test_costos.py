@@ -154,12 +154,13 @@ class CostoListDirectTest(TestCase):
         response = costo_list(request)
         self.assertEqual(response.status_code, 200)
 
-        general_section = response.content.decode('utf-8').split(
+        general_section, rental_section = response.content.decode('utf-8').split(
             "Precios y costos generales", 1
-        )[1]
+        )[1].split("Costos de arrendamiento", 1)
         self.assertIn("Semillas", general_section)
         self.assertNotIn("Costo fijo de arrendamiento", general_section)
         self.assertNotIn("Lote</th>", general_section)
+        self.assertIn("Costo fijo de arrendamiento", rental_section)
 
         request = self.factory.get(f'/costos/?tipo={arrendamiento.id}')
         request.user = self.user
