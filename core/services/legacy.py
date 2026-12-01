@@ -11,7 +11,7 @@ from core.services.authorization import require_authenticated
 def asignar_datos_legacy(usuario):
     require_authenticated(usuario)
     get_user_model().objects.select_for_update().get(pk=usuario.pk)
-    costos = list(Costo.objects.select_for_update(of=("self",)).filter(usuario__isnull=True).select_related("lote"))
+    costos = list(Costo.objects.select_for_update(of=("self",)).filter(usuario__isnull=True, es_referencia=False).select_related("lote"))
     limites = list(LimiteSuperficieCultivoCampania.objects.select_for_update().filter(usuario__isnull=True))
     if not costos and not limites:
         return 0, 0

@@ -5,12 +5,18 @@ import json
 from django.contrib.auth.decorators import login_required
 from django.contrib import messages
 from django.core.exceptions import ValidationError
+from django.db import transaction
+from django.forms import FloatField
 from django.shortcuts import get_object_or_404, redirect, render
-from django.views.decorators.http import require_POST, require_GET
+from django.urls import reverse
+from django.views.decorators.http import require_POST, require_GET, require_http_methods
 
-from core.models import Cultivo, LimiteSuperficieCultivoCampania, Planificacion
+from core.models import Cultivo, LimiteSuperficieCultivoCampania, Planificacion, RendimientoCultivoSueloUsuario
+from core.presentation.parametros_planificacion import parametros_guardados, parametros_vigentes
+from core.services.authorization import require_editor
+from core.services.costos import actualizar_costos
 from core.services.limites import limites_para_usuario
-from accounts.roles import editor_required
+from accounts.roles import editor_required, has_editor_access
 from django.http import HttpResponse
 from django.utils.html import escape
 from core.services.planificaciones import solicitar_planificacion
@@ -111,10 +117,71 @@ def planificacion_configuracion(request):
 
 
 @login_required(login_url="login")
+@require_http_methods(["GET", "POST"])
+def planificacion_parametros(request):
+    if request.method == "POST":
+        require_editor(request.user)
+    contexto = parametros_vigentes(request.user, request.GET, editable=has_editor_access(request.user))
+    contexto.update({"url": reverse("planificacion_parametros"), "vigente": True})
+    if request.method == "POST":
+        try:
+            cantidad = _guardar_parametros(request, contexto)
+        except ValidationError as exc:
+            contexto["error"] = exc.messages[0]
+        else:
+            contexto = {
+                **parametros_vigentes(request.user, request.GET, editable=True),
+                "url": contexto["url"], "vigente": True,
+                "confirmacion": f"Valores guardados: {cantidad}." if cantidad else "No hay cambios para guardar.",
+            }
+    return render(request, "core/planificacion_parametros.html", contexto)
+
+
+def _guardar_parametros(request, contexto):
+    filas = {str(fila["id"]): fila for fila in contexto["filas"]}
+    cambios = {}
+    for clave, fila in filas.items():
+        valor = request.POST.get(f"valor_{clave}")
+        if valor is None:
+            continue
+        fila["entrada"] = valor
+        original = request.POST.get(f"original_{clave}", "")
+        fila["original"] = original
+        if valor == original:
+            continue
+        try:
+            nuevo = FloatField(min_value=0).clean(valor.strip().replace(",", "."))
+        except ValidationError:
+            fila["invalido"] = True
+            cambios[clave] = None
+        else:
+            cambios[clave] = nuevo
+
+    if None in cambios.values():
+        raise ValidationError("Revisá las filas marcadas. Ingresá números finitos mayores o iguales a cero.")
+    if contexto["seccion"] == "rendimientos":
+        with transaction.atomic():
+            for clave, valor in cambios.items():
+                fila = filas[clave]
+                RendimientoCultivoSueloUsuario.objects.update_or_create(
+                    usuario=request.user, cultivo_id=fila["cultivo_id"], tipo_suelo_id=fila["suelo_id"],
+                    defaults={"valor": valor},
+                )
+    elif cambios:
+        resultado = actualizar_costos(request.user, cambios)
+        return resultado.modificados + sum(
+            filas[clave]["pendiente"] and filas[clave]["valor"] == valor
+            for clave, valor in cambios.items()
+        )
+    return len(cambios)
+
+
+@login_required(login_url="login")
 @require_GET
 def planificacion_datos(request, pk):
     planificacion = get_object_or_404(Planificacion, pk=pk, usuario=request.user)
-    datos = (planificacion.datos_entrada or {}).get("etiquetas")
+    snapshot = planificacion.datos_entrada or {}
+    datos = snapshot.get("etiquetas")
     if datos:
         datos = {
             **datos,
@@ -122,9 +189,15 @@ def planificacion_datos(request, pk):
             "cultivos": [cultivo for cultivo in datos.get("cultivos", [])
                          if not cultivo.get("barbecho") and cultivo.get("codigo", "").upper() != "BARBECHO"],
         }
+    parametros = {}
+    if snapshot.get("version") == 1 and snapshot.get("parametros"):
+        parametros = parametros_guardados(snapshot, request.GET)
+        parametros["url"] = reverse("planificacion_datos", args=[pk])
+        if request.headers.get("HX-Target") == "tabla-parametros":
+            return render(request, "core/planificacion_parametros.html", parametros)
     return render(request, "core/planificacion_datos.html", {
         "planificacion": planificacion, "datos": datos,
-        "tab_datos": True,
+        "tab_datos": True, **parametros,
     })
 
 

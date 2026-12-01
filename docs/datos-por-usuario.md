@@ -3,7 +3,7 @@
 ## Qué pertenece a cada cuenta
 
 Cada cuenta tiene sus lotes, ambientes (incluido su rendimiento esperado), historial
-con rendimientos reales, valores económicos (precios y costos, también arrendamientos),
+con rendimientos reales, ajustes de precios y costos, arrendamientos por lote,
 límites por cultivo y campaña y habilitación de cultivos.
 
 El catálogo de cultivos, los rendimientos de referencia por suelo, tipos de suelo,
@@ -15,11 +15,15 @@ no modifican las reglas existentes al importar sus datos.
 Los límites se editan en **Planificación → Límites de superficie por cultivo**.
 Se guardan por usuario y se reutilizan en sus próximas corridas.
 
-Una cuenta sin datos ve el catálogo, sin cultivos habilitados ni valores económicos
-heredados. En Precios y costos, seleccionar un cultivo como Editor crea sus entradas
-personales faltantes como pendientes de revisión. Los nuevos lotes generan los
-arrendamientos pendientes para los cultivos configurados. No se admiten corridas
-con valores pendientes de cultivos habilitados.
+Una cuenta nueva hereda el catálogo de cultivos habilitados y los valores económicos
+de referencia del Excel (precios de venta, componentes de siembra, cosecha,
+acondicionamiento, comercialización, fletes y arrendamientos por defecto).
+Al cargar un lote, sus arrendamientos fijo y variable se inicializan con los valores
+del Excel y la cuenta ya puede ejecutar planificaciones sin habilitar cultivos uno por uno.
+Editar cualquier precio o costo (general o por lote) guarda un valor personal solo para
+esa cuenta, y cada usuario puede deshabilitar los cultivos que no quiera planificar.
+Al crear un cultivo personalizado se generan entradas pendientes hasta completar sus
+costos y habilitarlo. No se admiten corridas con valores pendientes en los cultivos seleccionados.
 
 ## Ejecutar en Windows con Docker
 
@@ -49,7 +53,10 @@ Antes de la primera importación personal:
 docker compose -f docker-compose.yml -f docker-compose.local.yml exec web python manage.py cargar_modelo "docs/Input v5.1.xlsx"
 ```
 
-El comando crea referencias faltantes y verifica las existentes. No reemplaza ni
+El comando carga los precios y costos generales del Excel y los actualiza al
+repetirlo. En instalaciones existentes, ejecutarlo después de aplicar la migración
+0015. Los valores personales ya revisados conservan prioridad, incluso si son cero.
+Para las reglas agronómicas, crea referencias faltantes y verifica las existentes. No reemplaza ni
 elimina reglas instaladas. Una diferencia en reglas o calendario cancela toda la
 operación. Una diferencia en la ficha de un cultivo conserva la ficha existente
 y emite un aviso. Repetirlo con el mismo modelo no duplica registros.
@@ -64,7 +71,7 @@ docker compose -f docker-compose.yml -f docker-compose.local.yml exec web python
 Se conservan los valores y se transfiere la habilitación antigua de los cultivos.
 Los costos, límites duplicados o configuraciones personales en conflicto cancelan
 toda la asignación; no se elige un valor arbitrariamente. Si ya no quedan datos
-antiguos, el comando no hace cambios. Las filas sin propietario quedan ocultas
+antiguos, el comando no hace cambios. Las filas antiguas pendientes de asignación quedan ocultas
 en la aplicación y solo son visibles para administradores globales.
 
 ## Importar los datos personales
@@ -79,6 +86,8 @@ La importación exige las referencias globales del modelo instalado. Se habilita
 para esa cuenta los cultivos del archivo y se recuperan sus mínimos y máximos reales.
 No se modifican los datos ni las habilitaciones de otra cuenta.
 
+Los valores generales del archivo personal que coinciden con la base usan la
+referencia compartida. Las diferencias se guardan solo en la cuenta destinataria.
 La carga es un snapshot autoritativo: actualiza los valores personales con los del
 Excel, elimina entradas personales fuera del snapshot y deshabilita los lotes que
 ya no figuran. Conserva los lotes deshabilitados manualmente que sí figuran en el

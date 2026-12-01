@@ -179,7 +179,8 @@ class TipoCosto(models.Model):
 
 
 class Costo(models.Model):
-    # NULL se reserva para los datos anteriores pendientes de asignación.
+    # Las filas sin propietario solo se publican si son referencias explícitas.
+    es_referencia = models.BooleanField(default=False, editable=False)
     usuario = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
         null=True, blank=True, related_name="costos",
@@ -197,6 +198,22 @@ class Costo(models.Model):
 
     class Meta:
         constraints = [
+            models.CheckConstraint(
+                condition=models.Q(es_referencia=False) | models.Q(
+                    usuario__isnull=True, lote__isnull=True, configurado=True,
+                ),
+                name="costo_referencia_sin_propietario",
+            ),
+            models.UniqueConstraint(
+                fields=["cultivo", "tipo_costo", "campania"],
+                condition=models.Q(es_referencia=True, campania__isnull=False),
+                name="unique_costo_referencia_camp",
+            ),
+            models.UniqueConstraint(
+                fields=["cultivo", "tipo_costo"],
+                condition=models.Q(es_referencia=True, campania__isnull=True),
+                name="unique_costo_referencia_base",
+            ),
             models.UniqueConstraint(
                 fields=["usuario", "cultivo", "tipo_costo", "campania", "lote"],
                 condition=models.Q(campania__isnull=False, lote__isnull=False),
@@ -301,6 +318,19 @@ class RendimientoCultivoSuelo(models.Model):
 
     def __str__(self):
         return f"{self.cultivo.codigo} / {self.tipo_suelo.codigo}"
+
+
+class RendimientoCultivoSueloUsuario(models.Model):
+    usuario = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    cultivo = models.ForeignKey(Cultivo, on_delete=models.CASCADE)
+    tipo_suelo = models.ForeignKey(TipoSuelo, on_delete=models.CASCADE)
+    valor = models.FloatField()
+
+    class Meta:
+        constraints = [models.UniqueConstraint(
+            fields=["usuario", "cultivo", "tipo_suelo"],
+            name="unique_rendimiento_usuario_cultivo_suelo",
+        )]
 
 
 class CompatibilidadCultivoSuelo(models.Model):

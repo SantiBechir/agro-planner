@@ -102,15 +102,18 @@
         {% endif %}
     </section>
     {% else %}
-    {% if selected_cultivo_obj and not selected_cultivo_obj.habilitado_optimizacion %}
+    {% if selected_cultivo_obj and costos_pendientes %}
     <div class="p-4 rounded-xl border bg-amber-50 border-amber-200 text-amber-900 text-sm font-semibold flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-        <span>{{ selected_cultivo_obj.codigo }} no participa en la optimizacion. Faltan revisar {{ costos_pendientes }} valores.</span>
-        <span class="text-xs font-bold uppercase tracking-wider">Cultivo en borrador</span>
+        <span>{{ selected_cultivo_obj.codigo }} tiene {{ costos_pendientes }} valor{{ costos_pendientes|pluralize:"es" }} pendiente{{ costos_pendientes|pluralize }}.</span>
+        {% if not solo_pendientes %}<button hx-get="{% url 'costo_list' %}?tab=detalle&amp;cultivo={{ selected_cultivo_obj.pk }}&amp;pendientes=1" hx-target="#main-content" class="font-bold underline">Ver pendientes</button>{% endif %}
     </div>
+    {% elif selected_cultivo_obj and not selected_cultivo_obj.habilitado_optimizacion and not solo_pendientes %}
+    <p class="p-4 rounded-xl border bg-emerald-50 border-emerald-200 text-sm">{{ selected_cultivo_obj.codigo }} todavía no está habilitado para la planificación.</p>
     {% endif %}
 
     <div class="backdrop-blur-md bg-white/95 border border-emerald-500/10 shadow-xl rounded-2xl p-5">
         <form hx-get="{% url 'costo_list' %}" hx-target="#main-content" class="grid grid-cols-1 md:grid-cols-4 gap-4 items-end">
+            <input type="hidden" name="tab" value="detalle">
             <div>
                 <label class="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">Tipo</label>
                 <select name="tipo" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-[#4d8b4f] focus:ring-1 focus:ring-[#4d8b4f]">
@@ -146,6 +149,7 @@
                     Limpiar
                 </button>
             </div>
+            <label class="text-sm font-semibold text-slate-700"><input type="checkbox" name="pendientes" value="1" {% if solo_pendientes %}checked{% endif %}> Solo valores pendientes</label>
         </form>
     </div>
 
@@ -183,16 +187,19 @@
     {% endif %}
 
     {% if request.user.can_edit_agricultural_data %}
-    <form hx-post="{% url 'costo_list' %}?tipo={{ selected_tipo }}&campania={{ selected_campania }}&cultivo={{ selected_cultivo }}&page={{ page_obj.number }}&arrendamiento_page={{ arrendamiento_page_obj.number }}" hx-target="#main-content" class="space-y-6">
+    <form hx-post="{% url 'costo_list' %}{% querystring tab='detalle' %}" hx-target="#main-content" class="space-y-6">
         {% csrf_token %}
     {% else %}
     <div class="space-y-8">
     {% endif %}
+        {% if solo_pendientes and not paginator.count and not arrendamiento_paginator.count %}
+        <p class="rounded-xl bg-white p-4 text-sm font-semibold">No hay valores pendientes para los filtros seleccionados.</p>
+        {% endif %}
         {% if show_costos_generales %}
         <section class="backdrop-blur-md bg-white/95 border border-emerald-500/10 shadow-xl rounded-2xl overflow-hidden">
         <div class="px-5 py-4 border-b border-slate-200 bg-slate-50/80">
             <h2 class="text-lg font-extrabold tracking-tight text-[#2f5e31]">Precios y costos generales</h2>
-            <p class="mt-1 text-xs font-semibold text-slate-500">Valores independientes del lote.</p>
+            <p class="mt-1 text-xs font-semibold text-slate-500">Los valores base vienen del Excel. Los cambios que guardes se aplican solo a tu cuenta.</p>
         </div>
         <div class="overflow-x-auto">
             <table class="min-w-full divide-y divide-slate-200">
@@ -217,12 +224,17 @@
                         <td class="px-5 py-3 text-sm text-slate-600 whitespace-nowrap">{{ costo.campania_mostrar }}</td>
                         <td class="px-5 py-3 whitespace-nowrap">
                             {% if request.user.can_edit_agricultural_data %}
-                            <input type="number" step="0.01" min="0" name="costo_{{ costo.id }}" value="{{ costo.valor|unlocalize }}" {% if costo.es_componente_siembra %}data-sowing-component data-sowing-group="{{ costo.grupo_siembra }}" data-sowing-code="{{ costo.tipo_costo.codigo }}"{% endif %} class="w-32 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm font-bold text-slate-700 focus:outline-none focus:border-[#4d8b4f] focus:ring-1 focus:ring-[#4d8b4f]">
+                            <input type="hidden" name="original_costo_{{ costo.id }}" value="{% if costo.configurado %}{{ costo.valor|unlocalize }}{% endif %}">
+                            <input type="number" step="any" min="0" name="costo_{{ costo.id }}" value="{% if costo.configurado %}{{ costo.valor|unlocalize }}{% endif %}" {% if costo.es_componente_siembra %}data-sowing-component data-sowing-group="{{ costo.grupo_siembra }}" data-sowing-code="{{ costo.tipo_costo.codigo }}"{% endif %} class="w-32 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm font-bold text-slate-700 focus:outline-none focus:border-[#4d8b4f] focus:ring-1 focus:ring-[#4d8b4f]">
                             {% else %}
                             <span class="text-sm font-bold text-slate-700">{{ costo.valor|floatformat:2 }}</span>
                             {% endif %}
                             {% if not costo.configurado %}
                             <span class="ml-2 text-[9px] font-bold uppercase tracking-wider text-amber-700">Pendiente</span>
+                            {% elif costo.es_referencia %}
+                            <span class="ml-2 text-xs text-slate-500">Base del Excel</span>
+                            {% else %}
+                            <span class="ml-2 text-xs text-slate-500">Personalizado</span>
                             {% endif %}
                         </td>
                         <td class="px-5 py-3 text-xs font-semibold text-slate-500 whitespace-nowrap">{{ costo.tipo_costo.unidad|default:"-" }}</td>
@@ -236,33 +248,17 @@
             </table>
         </div>
         <div class="bg-slate-50/80 px-5 py-4 border-t border-slate-200 space-y-4">
-            {% if request.user.can_edit_agricultural_data %}
-            <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                <p class="text-xs text-slate-500 font-semibold">Los cambios se usaran en la proxima optimizacion que ejecutes.</p>
-                <div class="flex flex-wrap gap-2">
-                    <button type="submit" name="action" value="save" class="px-5 py-2.5 bg-[#4d8b4f] hover:bg-[#3d6f3f] text-white font-bold rounded-xl text-sm transition shadow-md shadow-emerald-700/10">
-                        Guardar Cambios
-                    </button>
-                    {% if selected_cultivo_obj and not selected_cultivo_obj.habilitado_optimizacion %}
-                    <button type="submit" name="action" value="enable" class="px-5 py-2.5 bg-amber-500 hover:bg-amber-600 text-white font-bold rounded-xl text-sm transition shadow-md">
-                        Guardar y Habilitar
-                    </button>
-                    {% endif %}
-                </div>
-            </div>
-            {% endif %}
-
             {% if page_obj.has_other_pages %}
             <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-t border-slate-200 pt-4">
                 <p class="text-xs font-bold text-slate-500 uppercase tracking-wider">Página {{ page_obj.number }} de {{ paginator.num_pages }}</p>
                 <div class="flex flex-wrap gap-2">
                     {% if page_obj.has_previous %}
-                    <button type="button" hx-get="{% url 'costo_list' %}?tipo={{ selected_tipo }}&campania={{ selected_campania }}&cultivo={{ selected_cultivo }}&page={{ page_obj.previous_page_number }}" hx-target="#main-content" class="px-4 py-2 bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 font-bold rounded-xl text-xs transition">
+                    <button type="button" hx-get="{% url 'costo_list' %}{% querystring page=page_obj.previous_page_number tab='detalle' %}" hx-target="#main-content" class="px-4 py-2 bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 font-bold rounded-xl text-xs transition">
                         Anterior
                     </button>
                     {% endif %}
                     {% if page_obj.has_next %}
-                    <button type="button" hx-get="{% url 'costo_list' %}?tipo={{ selected_tipo }}&campania={{ selected_campania }}&cultivo={{ selected_cultivo }}&page={{ page_obj.next_page_number }}" hx-target="#main-content" class="px-4 py-2 bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 font-bold rounded-xl text-xs transition">
+                    <button type="button" hx-get="{% url 'costo_list' %}{% querystring page=page_obj.next_page_number tab='detalle' %}" hx-target="#main-content" class="px-4 py-2 bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 font-bold rounded-xl text-xs transition">
                         Siguiente
                     </button>
                     {% endif %}
@@ -277,19 +273,48 @@
         <section class="backdrop-blur-md bg-white/95 border border-emerald-500/10 shadow-xl rounded-2xl overflow-hidden">
             <div class="px-5 py-4 border-b border-slate-200 bg-slate-50/80">
                 <h2 class="text-lg font-extrabold tracking-tight text-[#2f5e31]">Costos de arrendamiento</h2>
-                <p class="mt-1 text-xs font-semibold text-slate-500">Costos fijos y variables diferenciados por cultivo, lote y campaña.</p>
+                <p class="mt-1 text-xs font-semibold text-slate-500">Ingresá el fijo en USD/ha y el variable como proporción (0,10 equivale al 10 %). Si el lote no paga arrendamiento, ingresá 0.</p>
             </div>
             <div class="overflow-x-auto"><table class="min-w-full divide-y divide-slate-200">
                 <thead class="bg-emerald-50/80"><tr>
                     <th class="px-5 py-3 text-left text-[10px] font-bold text-slate-500 uppercase">Tipo</th><th class="px-5 py-3 text-left text-[10px] font-bold text-slate-500 uppercase">Cultivo</th><th class="px-5 py-3 text-left text-[10px] font-bold text-slate-500 uppercase">Campaña</th><th class="px-5 py-3 text-left text-[10px] font-bold text-slate-500 uppercase">Lote</th><th class="px-5 py-3 text-left text-[10px] font-bold text-slate-500 uppercase">Valor</th><th class="px-5 py-3 text-left text-[10px] font-bold text-slate-500 uppercase">Unidad</th>
                 </tr></thead>
-                <tbody class="divide-y divide-slate-100">{% for costo in costos_arrendamiento %}<tr class="{% if not costo.configurado %}bg-amber-50/50{% endif %} hover:bg-emerald-50/40 transition"><td class="px-5 py-3 text-sm font-bold text-slate-700">{{ costo.tipo_costo.descripcion_mostrar }}</td><td class="px-5 py-3 text-sm font-bold text-slate-700">{{ costo.cultivo.codigo }}</td><td class="px-5 py-3 text-sm text-slate-600">{{ costo.campania_mostrar }}</td><td class="px-5 py-3 text-sm text-slate-600">{{ costo.lote.codigo|default:"-" }}</td><td class="px-5 py-3">{% if request.user.can_edit_agricultural_data %}<input type="number" step="0.01" min="0" name="costo_{{ costo.id }}" value="{{ costo.valor|unlocalize }}" class="w-32 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm font-bold text-slate-700 focus:outline-none focus:border-[#4d8b4f] focus:ring-1 focus:ring-[#4d8b4f]">{% else %}<span class="text-sm font-bold text-slate-700">{{ costo.valor|floatformat:2 }}</span>{% endif %}</td><td class="px-5 py-3 text-xs font-semibold text-slate-500">{{ costo.tipo_costo.unidad|default:"-" }}</td></tr>{% empty %}<tr><td colspan="6" class="px-5 py-12 text-center text-sm font-semibold text-slate-500">No hay costos de arrendamiento para los filtros seleccionados.</td></tr>{% endfor %}</tbody>
+                <tbody class="divide-y divide-slate-100">
+                    {% for costo in costos_arrendamiento %}
+                    <tr class="{% if not costo.configurado %}bg-amber-50/50{% endif %}">
+                        <td class="px-5 py-3 text-sm font-bold">{{ costo.tipo_costo.descripcion_mostrar }}</td>
+                        <td class="px-5 py-3 text-sm">{{ costo.cultivo.codigo }}</td>
+                        <td class="px-5 py-3 text-sm">{{ costo.campania_mostrar }}</td>
+                        <td class="px-5 py-3 text-sm">{{ costo.lote.codigo }}{% if costo.lote.nombre != costo.lote.codigo %} · {{ costo.lote.nombre }}{% endif %}</td>
+                        <td class="px-5 py-3">
+                            {% if request.user.can_edit_agricultural_data %}
+                            <input type="hidden" name="original_costo_{{ costo.id }}" value="{% if costo.configurado %}{{ costo.valor|unlocalize }}{% endif %}">
+                            <input type="number" step="any" min="0" name="costo_{{ costo.id }}" value="{% if costo.configurado %}{{ costo.valor|unlocalize }}{% endif %}" aria-label="{{ costo.tipo_costo.descripcion_mostrar }} de {{ costo.lote }} en {{ costo.campania_mostrar }}" class="w-32 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm">
+                            {% elif costo.configurado %}{{ costo.valor|floatformat:2 }}{% endif %}
+                            {% if not costo.configurado %}<span class="text-xs font-semibold text-amber-700">Pendiente</span>{% endif %}
+                        </td>
+                        <td class="px-5 py-3 text-xs">{% if costo.tipo_costo.es_porcentual %}Proporción{% else %}{{ costo.tipo_costo.unidad }}{% endif %}</td>
+                    </tr>
+                    {% empty %}<tr><td colspan="6" class="px-5 py-4">No hay costos de arrendamiento para los filtros seleccionados.</td></tr>{% endfor %}
+                </tbody>
             </table></div>
-            {% if arrendamiento_page_obj.has_other_pages %}<div class="bg-slate-50/80 px-5 py-4 border-t border-slate-200 flex items-center justify-between gap-3"><p class="text-xs font-bold text-slate-500 uppercase">Página {{ arrendamiento_page_obj.number }} de {{ arrendamiento_paginator.num_pages }}</p><div class="flex gap-2">{% if arrendamiento_page_obj.has_previous %}<button type="button" hx-get="{% url 'costo_list' %}?tipo={{ selected_tipo }}&campania={{ selected_campania }}&cultivo={{ selected_cultivo }}&page={{ page_obj.number }}&arrendamiento_page={{ arrendamiento_page_obj.previous_page_number }}" hx-target="#main-content" class="px-4 py-2 bg-white border border-slate-300 text-slate-700 font-bold rounded-xl text-xs">Anterior</button>{% endif %}{% if arrendamiento_page_obj.has_next %}<button type="button" hx-get="{% url 'costo_list' %}?tipo={{ selected_tipo }}&campania={{ selected_campania }}&cultivo={{ selected_cultivo }}&page={{ page_obj.number }}&arrendamiento_page={{ arrendamiento_page_obj.next_page_number }}" hx-target="#main-content" class="px-4 py-2 bg-white border border-slate-300 text-slate-700 font-bold rounded-xl text-xs">Siguiente</button>{% endif %}</div></div>{% endif %}
-            {% if request.user.can_edit_agricultural_data and not show_costos_generales %}<div class="bg-slate-50/80 px-5 py-4 border-t border-slate-200 flex justify-end"><button type="submit" name="action" value="save" class="px-5 py-2.5 bg-[#4d8b4f] hover:bg-[#3d6f3f] text-white font-bold rounded-xl text-sm transition shadow-md shadow-emerald-700/10">Guardar cambios</button></div>{% endif %}
+            {% if arrendamiento_page_obj.has_other_pages %}<div class="bg-slate-50/80 px-5 py-4 border-t border-slate-200 flex items-center justify-between gap-3"><p class="text-xs font-bold text-slate-500 uppercase">Página {{ arrendamiento_page_obj.number }} de {{ arrendamiento_paginator.num_pages }}</p><div class="flex gap-2">{% if arrendamiento_page_obj.has_previous %}<button type="button" hx-get="{% url 'costo_list' %}{% querystring arrendamiento_page=arrendamiento_page_obj.previous_page_number tab='detalle' %}" hx-target="#main-content" class="px-4 py-2 bg-white border border-slate-300 text-slate-700 font-bold rounded-xl text-xs">Anterior</button>{% endif %}{% if arrendamiento_page_obj.has_next %}<button type="button" hx-get="{% url 'costo_list' %}{% querystring arrendamiento_page=arrendamiento_page_obj.next_page_number tab='detalle' %}" hx-target="#main-content" class="px-4 py-2 bg-white border border-slate-300 text-slate-700 font-bold rounded-xl text-xs">Siguiente</button>{% endif %}</div></div>{% endif %}
+
         </section>
         {% endif %}
-    {% if request.user.can_edit_agricultural_data %}</form>{% else %}</div>{% endif %}
+    {% if request.user.can_edit_agricultural_data %}
+        {% if selected_cultivo_obj and not selected_cultivo_obj.habilitado_optimizacion %}
+        <p class="rounded-xl bg-white px-4 py-2 text-sm text-slate-700">Guardar cambios registra los importes en tu cuenta. Guardar y habilitar también incluye {{ selected_cultivo_obj.codigo }} en tus próximas planificaciones cuando todos sus costos estén revisados.</p>
+        {% endif %}
+        <div class="flex flex-wrap gap-2">
+            {% if paginator.count or arrendamiento_paginator.count %}
+            <button type="submit" name="action" value="save" class="px-5 py-2.5 bg-[#4d8b4f] text-white font-bold rounded-xl text-sm">Guardar Cambios</button>
+            {% endif %}
+            {% if selected_cultivo_obj and not selected_cultivo_obj.habilitado_optimizacion %}
+            <button type="submit" name="action" value="enable" class="px-5 py-2.5 bg-amber-500 text-white font-bold rounded-xl text-sm">Guardar y Habilitar</button>
+            {% endif %}
+        </div>
+    </form>{% else %}</div>{% endif %}
     {% endif %}
 </div>
 <script>

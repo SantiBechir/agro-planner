@@ -1,0 +1,133 @@
+{% load l10n %}
+<section id="tabla-parametros" aria-labelledby="titulo-parametros"
+         class="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"
+         {% if editable %}x-data="{
+           cambios: {% if error %}true{% else %}false{% endif %},
+           confirmarSalida(evento) {
+             if (this.cambios && !window.confirm('¿Descartar los cambios de esta página?')) {
+               evento.preventDefault();
+               evento.stopImmediatePropagation();
+             }
+           },
+         }"{% endif %}>
+  <div>
+    <h2 id="titulo-parametros" class="text-lg font-bold text-[#2f5e31]">{% if vigente %}Parámetros de planificación{% else %}Parámetros usados en la ejecución{% endif %}</h2>
+    <p class="mt-1 text-sm text-slate-600">
+      {% if vigente %}
+        {% if editable %}Guardá los cambios de cada página antes de cambiar los filtros. Los valores guardados se aplican a tus próximas ejecuciones.{% else %}Valores vigentes para tus próximas ejecuciones.{% endif %}
+      {% elif seccion == 'rendimientos' %}
+        Rindes base por cultivo y suelo presente en los lotes seleccionados, antes de los ajustes por ambiente y rotación.
+      {% else %}
+        Valores guardados para los cultivos, campañas y lotes de esta ejecución.
+      {% endif %}
+    </p>
+  </div>
+  <nav aria-label="Tipos de parámetros" class="flex flex-wrap gap-2 border-b border-slate-200 pb-3">
+    {% for clave, etiqueta in secciones %}
+    <a href="{{ url }}?seccion={{ clave }}"
+       hx-get="{{ url }}?seccion={{ clave }}"
+       hx-target="#tabla-parametros" hx-swap="outerHTML"
+       {% if editable %}@click.capture="confirmarSalida($event)"{% endif %}
+       {% if seccion == clave %}aria-current="page"{% endif %}
+       class="rounded-lg px-4 py-2 text-sm font-bold {% if seccion == clave %}bg-emerald-100 text-emerald-800{% else %}text-slate-600 hover:bg-slate-100{% endif %}">{{ etiqueta }}</a>
+    {% endfor %}
+  </nav>
+  <form method="get" action="{{ url }}" hx-get="{{ url }}" hx-target="#tabla-parametros" hx-swap="outerHTML"
+        {% if editable %}@submit.capture="confirmarSalida($event)"{% endif %}
+        class="flex flex-wrap items-end gap-3">
+    <select name="seccion" hidden aria-label="Sección"><option value="{{ seccion }}">{{ seccion }}</option></select>
+    {% for filtro in filtros %}
+    <label class="text-sm font-semibold text-slate-700">
+      {{ filtro.etiqueta }}
+      <select name="{{ filtro.campo }}" class="mt-1 block max-w-xs rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm">
+        <option value="">{% if filtro.campo == 'campania' %}Todas{% else %}Todos{% endif %}</option>
+        {% for clave, etiqueta in filtro.opciones %}
+        <option value="{{ clave }}" {% if filtro.valor == clave %}selected{% endif %}>{{ etiqueta }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    {% endfor %}
+    <button class="rounded-lg border border-slate-300 px-4 py-2 text-sm font-bold text-slate-700 hover:bg-slate-50">Filtrar</button>
+  </form>
+  {% if error %}<p role="alert" class="rounded-lg bg-red-50 p-3 text-sm font-semibold text-red-700">{{ error }}</p>{% endif %}
+  {% if confirmacion %}<p role="status" class="rounded-lg bg-emerald-50 p-3 text-sm font-semibold text-emerald-800">{{ confirmacion }}</p>{% endif %}
+  {% if filas %}
+  {% if editable %}
+  <form method="post" action="{{ url }}?{{ consulta }}&amp;pagina={{ pagina.number }}"
+        hx-post="{{ url }}?{{ consulta }}&amp;pagina={{ pagina.number }}" hx-target="#tabla-parametros" hx-swap="outerHTML"
+        hx-sync="this:drop"
+        @input="if ($event.target.name.startsWith('valor_')) cambios = true"
+        class="space-y-3">
+    {% csrf_token %}
+  {% endif %}
+    {% if seccion == 'costos' %}<p class="text-xs text-slate-600">Para las proporciones, 0,10 equivale al 10 %.</p>{% endif %}
+    <div class="overflow-x-auto rounded-lg border border-slate-200">
+      <table class="min-w-full text-left text-sm">
+        <thead class="bg-slate-50 text-slate-600">
+          <tr>
+            <th scope="col" class="px-3 py-3">Cultivo</th>
+            {% if seccion == 'rendimientos' %}
+            <th scope="col" class="px-3 py-3">Tipo de suelo</th>
+            {% else %}
+            {% if seccion == 'costos' %}<th scope="col" class="px-3 py-3">Concepto</th>{% endif %}
+            <th scope="col" class="px-3 py-3">Campaña</th>
+            {% if seccion == 'costos' %}<th scope="col" class="px-3 py-3">Lote</th>{% endif %}
+            {% endif %}
+            <th scope="col" class="px-3 py-3">Valor</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-100">
+          {% for fila in filas %}
+          <tr class="{% if fila.pendiente %}bg-amber-50/50 {% endif %}hover:bg-slate-50">
+            <th scope="row" class="px-3 py-2 font-semibold text-slate-800">{{ fila.cultivo }}</th>
+            {% if seccion == 'rendimientos' %}
+            <td class="px-3 py-2">{{ fila.suelo }}</td>
+            {% else %}
+            {% if seccion == 'costos' %}<td class="px-3 py-2">{{ fila.concepto }}</td>{% endif %}
+            <td class="whitespace-nowrap px-3 py-2">{{ fila.campania }}</td>
+            {% if seccion == 'costos' %}<td class="px-3 py-2">{{ fila.lote }}</td>{% endif %}
+            {% endif %}
+            <td class="whitespace-nowrap px-3 py-2">
+              {% if editable %}
+              <input type="hidden" name="original_{{ fila.id }}" value="{% if fila.original is not None %}{{ fila.original }}{% elif not fila.pendiente %}{{ fila.valor|default_if_none:''|unlocalize }}{% endif %}">
+              <input type="text" inputmode="decimal" name="valor_{{ fila.id }}"
+                     value="{% if fila.entrada is not None %}{{ fila.entrada }}{% elif not fila.pendiente %}{{ fila.valor|default_if_none:''|unlocalize }}{% endif %}"
+                     aria-label="Valor de {{ fila.cultivo }} {{ fila.suelo }} {{ fila.concepto }} {{ fila.campania }} {{ fila.lote }}"
+                     {% if fila.invalido %}aria-invalid="true"{% endif %}
+                     class="w-28 rounded-lg border px-2 py-2 {% if fila.invalido %}border-red-500{% else %}border-slate-300{% endif %}">
+              {% else %}
+              <span class="font-semibold">{% if fila.pendiente %}—{% else %}{{ fila.valor|default_if_none:"—"|localize }}{% endif %}</span>
+              {% endif %}
+              <span class="ml-1 text-xs text-slate-500">{{ fila.unidad }}</span>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% if editable %}
+    <div class="flex justify-end">
+      <button type="submit" class="rounded-lg bg-[#4d8b4f] px-5 py-2 text-sm font-bold text-white hover:bg-[#3d6f3f]">Guardar cambios de esta página</button>
+    </div>
+  </form>
+  {% endif %}
+  <div class="flex flex-wrap items-center justify-between gap-3 text-sm text-slate-600">
+    <span>Filas {{ pagina.start_index }}–{{ pagina.end_index }} de {{ pagina.paginator.count }}</span>
+    <nav aria-label="Páginas de parámetros" class="flex items-center gap-3">
+      {% if pagina.has_previous %}
+      <a href="{{ url }}?{{ consulta }}&amp;pagina={{ pagina.previous_page_number }}" hx-get="{{ url }}?{{ consulta }}&amp;pagina={{ pagina.previous_page_number }}"
+         hx-target="#tabla-parametros" hx-swap="outerHTML" class="font-bold text-emerald-800"
+         {% if editable %}@click.capture="confirmarSalida($event)"{% endif %}>Anterior</a>
+      {% endif %}
+      <span>Página {{ pagina.number }} de {{ pagina.paginator.num_pages }}</span>
+      {% if pagina.has_next %}
+      <a href="{{ url }}?{{ consulta }}&amp;pagina={{ pagina.next_page_number }}" hx-get="{{ url }}?{{ consulta }}&amp;pagina={{ pagina.next_page_number }}"
+         hx-target="#tabla-parametros" hx-swap="outerHTML" class="font-bold text-emerald-800"
+         {% if editable %}@click.capture="confirmarSalida($event)"{% endif %}>Siguiente</a>
+      {% endif %}
+    </nav>
+  </div>
+  {% else %}
+  <p class="rounded-lg bg-slate-50 p-4 text-sm text-slate-600">No hay valores para los filtros seleccionados.</p>
+  {% endif %}
+</section>

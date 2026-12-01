@@ -5,7 +5,8 @@ from math import isfinite
 from django.core.exceptions import ValidationError
 from django.db.models import Q
 
-from core.models import Campania, CampaniaHistorica, Cultivo, Lote, SlotSiembra
+from core.models import Campania, CampaniaHistorica, Cultivo, Lote, SlotSiembra, TipoSuelo
+from core.services.cultivos import cultivos_habilitados_para_usuario
 from core.services.orden_lotes import ordenar_por_codigo_lote
 
 
@@ -15,10 +16,7 @@ BARBECHO = Q(codigo__iexact="BARBECHO")
 def opciones_planificacion(usuario):
     return (
         list(Campania.objects.order_by("orden").prefetch_related("slots")),
-        list(Cultivo.objects.filter(
-            configuraciones_usuario__usuario=usuario,
-            configuraciones_usuario__habilitado_optimizacion=True,
-        ).exclude(BARBECHO).order_by("nombre")),
+        list(cultivos_habilitados_para_usuario(usuario).exclude(BARBECHO).order_by("nombre")),
         list(ordenar_por_codigo_lote(Lote.objects.filter(usuario=usuario, habilitado=True))),
     )
 
@@ -86,6 +84,7 @@ def congelar_entradas(data, usuario):
         "lotes": [{"id": obj.pk, "codigo": obj.codigo, "nombre": obj.nombre,
                    "superficie_ha": data["ha"][obj.codigo]} for obj in lotes],
         "slots": list(SlotSiembra.objects.filter(codigo__in=data["t"]).values("id", "codigo")),
+        "suelos": list(TipoSuelo.objects.filter(codigo__in=data["s"]).order_by("codigo").values("codigo", "nombre")),
         "limites": [{"cultivo": obj.nombre, "campania": camp,
                      "min_ha": data["minha_dict"].get((obj.codigo, camp), 0),
                      "max_ha": data["maxha_dict"].get((obj.codigo, camp),
