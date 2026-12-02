@@ -70,6 +70,12 @@ class User(AbstractUser):
         self.email = User.objects.normalize_email(self.email)
         super().save(*args, **kwargs)
 
+    def refresh_from_db(self, *args, **kwargs):
+        from .roles import clear_role_cache
+
+        super().refresh_from_db(*args, **kwargs)
+        clear_role_cache(self)
+
     @property
     def display_name(self):
         return self.get_full_name().strip() or self.email
@@ -80,12 +86,16 @@ class User(AbstractUser):
 
         if self.is_superuser:
             return "Superusuario"
-        roles = set(
-            self.groups.filter(name__in=(EDITOR_ROLE, READER_ROLE)).values_list(
-                "name", flat=True
+        cached = getattr(self, "_functional_role_cache", None)
+        if cached is None:
+            roles = set(
+                self.groups.filter(name__in=(EDITOR_ROLE, READER_ROLE)).values_list(
+                    "name", flat=True
+                )
             )
-        )
-        return EDITOR_ROLE if EDITOR_ROLE in roles else READER_ROLE
+            cached = EDITOR_ROLE if EDITOR_ROLE in roles else READER_ROLE
+            self._functional_role_cache = cached
+        return cached
 
     @property
     def can_edit_agricultural_data(self):

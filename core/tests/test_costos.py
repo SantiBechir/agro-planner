@@ -1,4 +1,6 @@
-from core.models import ConfiguracionCultivoUsuario
+from unittest.mock import patch
+
+from core.models import ConfiguracionCultivoUsuario, CompatibilidadCultivoSuelo, RendimientoCultivoSuelo
 from django.test import TestCase, RequestFactory
 from django.contrib.auth import get_user_model
 from core.views import costo_list
@@ -233,3 +235,24 @@ class CostoListDirectTest(TestCase):
                 cultivo=self.cultivo, tipo_costo__codigo=code
             )
             self.assertIn(f'name="costo_{cost.id}"', html)
+
+    def test_costo_list_only_loads_active_subtab_data(self):
+        suelo = TipoSuelo.objects.create(codigo="S1", nombre="Molisol")
+        RendimientoCultivoSuelo.objects.create(cultivo=self.cultivo, tipo_suelo=suelo, valor=4.0)
+        CompatibilidadCultivoSuelo.objects.create(cultivo=self.cultivo, tipo_suelo=suelo, compatible=True)
+
+        request_detalle = self.factory.get("/costos/?tab=detalle")
+        request_detalle.user = self.user
+        with patch("core.views.costos.build_economic_indicators") as indicators_mock:
+            response = costo_list(request_detalle)
+        self.assertEqual(response.status_code, 200)
+        indicators_mock.assert_not_called()
+
+        for tab in ("margenes", "indiferencia"):
+            request_tab = self.factory.get(f"/costos/?tab={tab}")
+            request_tab.user = self.user
+            with patch("core.views.costos.costos.consultar_costos") as list_mock:
+                response = costo_list(request_tab)
+            self.assertEqual(response.status_code, 200)
+            list_mock.assert_not_called()
+            self.assertIn("2025/2026", response.content.decode("utf-8"))

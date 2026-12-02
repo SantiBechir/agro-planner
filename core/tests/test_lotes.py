@@ -1,6 +1,8 @@
+from django.db import connection
 from django.test import TestCase, RequestFactory
+from django.test.utils import CaptureQueriesContext
 from django.contrib.auth import get_user_model
-from core.views import lote_create, lote_update, lote_toggle
+from core.views import lote_create, lote_list, lote_update, lote_toggle
 from accounts.roles import EDITOR_ROLE, set_functional_role
 from core.models import Ambiente, TipoSuelo, Lote
 from .support import RecordingMessages
@@ -332,3 +334,25 @@ class LoteUpdateDirectTest(TestCase):
         ambiente = self.lote.ambientes.get()
         self.assertEqual(ambiente.rendimiento_esperado, "A")
         self.assertEqual(ambiente.superficie_ha, 100)
+
+    def test_lote_list_query_count_does_not_repeat_role_checks(self):
+        for index in range(2, 12):
+            lote = Lote.objects.create(
+                usuario=self.user,
+                codigo=f"J{index}",
+                nombre=f"Parcela {index}",
+                superficie_ha=50,
+                max_cultivos_principales=5,
+                max_cultivos_secundarios=5,
+                tipo_suelo=self.suelo1,
+            )
+            Ambiente.objects.create(
+                lote=lote, tipo_suelo=self.suelo1, rendimiento_esperado="M", superficie_ha=50
+            )
+        self.user.refresh_from_db()
+        request = self.factory.get("/lotes/")
+        request.user = self.user
+        with CaptureQueriesContext(connection) as ctx:
+            response = lote_list(request)
+        self.assertEqual(response.status_code, 200)
+        self.assertLessEqual(len(ctx), 9, f"Expected <= 9 queries in lote_list, got {len(ctx)}")

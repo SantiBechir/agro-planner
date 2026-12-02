@@ -78,3 +78,51 @@ class FunctionalRoleSyncTest(TestCase):
 
         self.assertEqual(user.functional_role, READER_ROLE)
         self.assertTrue(user.groups.filter(pk=unrelated.pk).exists())
+
+    def test_role_checks_cache_per_instance_and_invalidate_on_changes(self):
+        user = User.objects.create_user(
+            email="cache@example.com",
+            first_name="Camilo",
+            last_name="Cache",
+            password="una-clave-segura",
+        )
+        set_functional_role(user, EDITOR_ROLE)
+
+        with self.assertNumQueries(1):
+            for _ in range(5):
+                self.assertTrue(user.can_edit_agricultural_data)
+
+        with self.assertNumQueries(1):
+            for _ in range(5):
+                self.assertEqual(user.functional_role, EDITOR_ROLE)
+
+        set_functional_role(user, READER_ROLE)
+        self.assertFalse(user.can_edit_agricultural_data)
+        self.assertEqual(user.functional_role, READER_ROLE)
+
+        editor_group = Group.objects.get(name=EDITOR_ROLE)
+        user.groups.add(editor_group)
+        self.assertTrue(user.can_edit_agricultural_data)
+        self.assertEqual(user.functional_role, EDITOR_ROLE)
+
+        user.groups.remove(editor_group)
+        self.assertFalse(user.can_edit_agricultural_data)
+        self.assertEqual(user.functional_role, READER_ROLE)
+
+        user.is_superuser = True
+        self.assertTrue(user.can_edit_agricultural_data)
+        self.assertEqual(user.functional_role, "Superusuario")
+
+        user.is_superuser = False
+        user.is_active = False
+        self.assertFalse(user.can_edit_agricultural_data)
+
+        user.is_active = True
+        editor_group.user_set.add(user)
+        user.refresh_from_db()
+        self.assertTrue(user.can_edit_agricultural_data)
+        self.assertEqual(user.functional_role, EDITOR_ROLE)
+
+        user.groups.clear()
+        self.assertFalse(user.can_edit_agricultural_data)
+        self.assertEqual(user.functional_role, READER_ROLE)
