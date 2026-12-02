@@ -8,8 +8,7 @@ from django.core.exceptions import ValidationError
 from django.contrib.auth import get_user_model
 from django.core.paginator import Paginator
 from django.db import transaction
-from django.db.models import Exists, F, OuterRef, Q, Value
-from django.db.models.functions import Coalesce
+from django.db.models import Exists, OuterRef, Q
 
 from core.models import Campania, ConfiguracionCultivoUsuario, Costo, Cultivo, Lote, TipoCosto, TipoSuelo
 from core.services.authorization import require_authenticated, require_editor
@@ -32,17 +31,48 @@ ARRENDAMIENTO_CODES = ("frc", "vr")
 def costos_para_usuario(usuario):
     """Resuelve un valor por clave: personal revisado, referencia o pendiente."""
     require_authenticated(usuario)
-    # La campaña nula identifica un único valor para todas las campañas.
-    misma_clave = Costo.objects.filter(
-        cultivo_id=OuterRef("cultivo_id"), tipo_costo_id=OuterRef("tipo_costo_id"),
-        lote__isnull=True,
-    ).alias(campania_clave=Coalesce(F("campania_id"), Value(0))).filter(
-        campania_clave=Coalesce(OuterRef("campania_id"), Value(0)),
+    # Separar campaña asignada y global permite usar los índices únicos parciales existentes.
+    ref_camp = Costo.objects.filter(
+        es_referencia=True,
+        cultivo_id=OuterRef("cultivo_id"),
+        tipo_costo_id=OuterRef("tipo_costo_id"),
+        campania__isnull=False,
+        campania_id=OuterRef("campania_id"),
     )
-    referencia = misma_clave.filter(es_referencia=True)
-    personal = misma_clave.filter(usuario=usuario, configurado=True)
-    propios = Q(usuario=usuario) & (Q(configurado=True) | Q(lote__isnull=False) | ~Exists(referencia))
-    heredados = Q(es_referencia=True) & ~Q(tipo_costo__codigo__in=ARRENDAMIENTO_CODES) & ~Exists(personal)
+    ref_base = Costo.objects.filter(
+        es_referencia=True,
+        cultivo_id=OuterRef("cultivo_id"),
+        tipo_costo_id=OuterRef("tipo_costo_id"),
+        campania__isnull=True,
+    )
+    pers_camp = Costo.objects.filter(
+        usuario=usuario,
+        configurado=True,
+        lote__isnull=True,
+        cultivo_id=OuterRef("cultivo_id"),
+        tipo_costo_id=OuterRef("tipo_costo_id"),
+        campania__isnull=False,
+        campania_id=OuterRef("campania_id"),
+    )
+    pers_base = Costo.objects.filter(
+        usuario=usuario,
+        configurado=True,
+        lote__isnull=True,
+        cultivo_id=OuterRef("cultivo_id"),
+        tipo_costo_id=OuterRef("tipo_costo_id"),
+        campania__isnull=True,
+    )
+    sin_referencia = (
+        (Q(campania__isnull=False) & ~Exists(ref_camp))
+        | (Q(campania__isnull=True) & ~Exists(ref_base))
+    )
+    propios = Q(usuario=usuario) & (
+        Q(configurado=True) | Q(lote__isnull=False) | sin_referencia
+    )
+    heredados = ~Q(tipo_costo__codigo__in=ARRENDAMIENTO_CODES) & (
+        (Q(es_referencia=True, campania__isnull=False) & ~Exists(pers_camp))
+        | (Q(es_referencia=True, campania__isnull=True) & ~Exists(pers_base))
+    )
     return Costo.objects.filter(propios | heredados)
 
 

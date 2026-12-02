@@ -4,12 +4,12 @@ import logging
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
-from django.db.models import Count, Q
+from django.db.models import Count, Prefetch, Q
 from django.shortcuts import get_object_or_404, render
 from django.views.decorators.http import require_POST
 
 from accounts.roles import editor_required
-from core.models import ConfiguracionCultivoUsuario, Cultivo, TipoSuelo
+from core.models import ConfiguracionCultivoUsuario, Cultivo, RendimientoCultivoSuelo, TipoSuelo
 from core.services.cultivos import crear_cultivo, cultivos_habilitados_para_usuario, eliminar_cultivo
 from core.services.costos import costos_para_usuario
 
@@ -18,19 +18,39 @@ logger = logging.getLogger(__name__)
 
 @login_required(login_url="login")
 def cultivo_list(request, form_data=None, open_modal=False):
-    costos_visibles = Q(costo__pk__in=costos_para_usuario(request.user).values("pk"))
-    pendientes = costos_visibles & Q(costo__configurado=False)
-    cultivos = (
+    cultivos = list(
         Cultivo.objects.exclude(
             Q(codigo__icontains="BARBECHO") | Q(nombre__icontains="BARBECHO")
         )
-        .annotate(
-            costos_totales=Count("costo", filter=costos_visibles),
-            costos_pendientes=Count("costo", filter=pendientes),
-            arrendamientos_pendientes=Count("costo", filter=pendientes & Q(costo__tipo_costo__codigo__in=("frc", "vr"))),
+        .prefetch_related(
+            Prefetch(
+                "rendimientocultivosuelo_set",
+                queryset=RendimientoCultivoSuelo.objects.select_related("tipo_suelo").order_by(
+                    "tipo_suelo__codigo"
+                ),
+                to_attr="rendimientos_ordenados",
+            )
         )
-        .prefetch_related("rendimientocultivosuelo_set__tipo_suelo")
         .order_by("codigo")
+    )
+    cultivo_ids = [cultivo.pk for cultivo in cultivos]
+    conteos_por_cultivo = (
+        {
+            row["cultivo_id"]: row
+            for row in costos_para_usuario(request.user)
+            .filter(cultivo_id__in=cultivo_ids)
+            .values("cultivo_id")
+            .annotate(
+                costos_totales=Count("id"),
+                costos_pendientes=Count("id", filter=Q(configurado=False)),
+                arrendamientos_pendientes=Count(
+                    "id",
+                    filter=Q(configurado=False, tipo_costo__codigo__in=("frc", "vr")),
+                ),
+            )
+        }
+        if cultivo_ids
+        else {}
     )
     tipos_suelo = list(TipoSuelo.objects.all().order_by("codigo"))
     form_data = form_data or {}
@@ -44,6 +64,10 @@ def cultivo_list(request, form_data=None, open_modal=False):
         cultivos_habilitados_para_usuario(request.user).values_list("pk", flat=True)
     )
     for cultivo in cultivos:
+        conteos = conteos_por_cultivo.get(cultivo.pk)
+        cultivo.costos_totales = conteos["costos_totales"] if conteos else 0
+        cultivo.costos_pendientes = conteos["costos_pendientes"] if conteos else 0
+        cultivo.arrendamientos_pendientes = conteos["arrendamientos_pendientes"] if conteos else 0
         cultivo.habilitado_optimizacion = cultivo.pk in habilitados
         # Calcular fechas de inicio y fin asumiendo campaña del 01/06 al 31/05 del año siguiente
         st_date = base_date + timedelta(days=int(cultivo.siembra_inicio) - 1)
@@ -54,9 +78,9 @@ def cultivo_list(request, form_data=None, open_modal=False):
         cultivo.rendimientos = [
             {
                 "suelo": r.tipo_suelo.nombre or r.tipo_suelo.codigo,
-                "valor": r.valor
+                "valor": r.valor,
             }
-            for r in cultivo.rendimientocultivosuelo_set.all().order_by("tipo_suelo__codigo")
+            for r in cultivo.rendimientos_ordenados
         ]
 
     min_date = f"{base_year}-06-01"

@@ -40,7 +40,10 @@ DETALLES_TIPO_COSTO = {
 
 
 def decorar_catalogos(page_obj, arrendamiento_page_obj, campanias, tipos_costo, anio_inicio_campania_actual):
-    for costo in page_obj.object_list:
+    page_items = page_obj.object_list if page_obj is not None else ()
+    arrendamiento_items = arrendamiento_page_obj.object_list if arrendamiento_page_obj is not None else ()
+
+    for costo in page_items:
         if costo.campania:
             numero = costo.campania.orden
 
@@ -50,7 +53,7 @@ def decorar_catalogos(page_obj, arrendamiento_page_obj, campanias, tipos_costo, 
             costo.campania_mostrar = f"{inicio}/{fin}"
         else:
             costo.campania_mostrar = "Global"
-    for costo in arrendamiento_page_obj.object_list:
+    for costo in arrendamiento_items:
         if costo.campania:
             inicio = anio_inicio_campania_actual + (costo.campania.orden - 1)
             costo.campania_mostrar = f"{inicio}/{inicio + 1}"
@@ -71,7 +74,7 @@ def decorar_catalogos(page_obj, arrendamiento_page_obj, campanias, tipos_costo, 
         )
         tipo.detalle_mostrar = DETALLES_TIPO_COSTO.get(tipo.codigo, "")
 
-    for costo in page_obj.object_list:
+    for costo in page_items:
         costo.tipo_costo.descripcion_mostrar = TRADUCCIONES_TIPO_COSTO.get(
             costo.tipo_costo.codigo,
             costo.tipo_costo.descripcion,
@@ -86,7 +89,7 @@ def decorar_catalogos(page_obj, arrendamiento_page_obj, campanias, tipos_costo, 
             else ""
         )
 
-    for costo in arrendamiento_page_obj.object_list:
+    for costo in arrendamiento_items:
         costo.tipo_costo.descripcion_mostrar = TRADUCCIONES_TIPO_COSTO.get(
             costo.tipo_costo.codigo,
             costo.tipo_costo.descripcion,

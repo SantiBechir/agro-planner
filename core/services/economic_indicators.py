@@ -26,13 +26,17 @@ def build_economic_indicators(usuario):
     campanias = list(Campania.objects.order_by("orden"))
 
     values = _cost_values(cultivos, usuario)
-    rental_by_crop_campaign = _average_rental_per_hectare(cultivos, campanias, usuario)
     yield_by_crop_soil = rendimientos_para_usuario(usuario, cultivos)
     soils_by_crop = defaultdict(list)
+    compatible = set()
     for compatibility in CompatibilidadCultivoSuelo.objects.filter(
         cultivo__in=cultivos, compatible=True
     ).select_related("tipo_suelo"):
         soils_by_crop[compatibility.cultivo_id].append(compatibility.tipo_suelo)
+        compatible.add((compatibility.cultivo_id, compatibility.tipo_suelo_id))
+    rental_by_crop_campaign = _average_rental_per_hectare(
+        cultivos, campanias, usuario, costs=values, compatible=compatible
+    )
 
     margins = []
     break_even = []
@@ -107,21 +111,22 @@ def _inputs_for(cultivo_id, campania_id, values):
     return inputs
 
 
-def _average_rental_per_hectare(cultivos, campanias, usuario):
+def _average_rental_per_hectare(cultivos, campanias, usuario, *, costs=None, compatible=None):
     """Weighted rental inputs per ha, using the solver's fixed/variable inputs."""
     result = defaultdict(lambda: (0.0, 0.0))
     lots = list(Lote.objects.filter(usuario=usuario).select_related("tipo_suelo"))
-    costs = _cost_values(cultivos, usuario)
+    if costs is None:
+        costs = _cost_values(cultivos, usuario)
 
-    compatible = {
-        (item.cultivo_id, item.tipo_suelo_id)
-        for item in CompatibilidadCultivoSuelo.objects.filter(
-            cultivo__in=cultivos, compatible=True
-        )
-    }
+    if compatible is None:
+        compatible = {
+            (item.cultivo_id, item.tipo_suelo_id)
+            for item in CompatibilidadCultivoSuelo.objects.filter(
+                cultivo__in=cultivos, compatible=True
+            )
+        }
     for cultivo in cultivos:
         for campania in campanias:
-            inputs = _inputs_for(cultivo.id, campania.id, costs)
             total_area = total_fixed = total_variable_rate = 0.0
             for lote in lots:
                 if (cultivo.id, lote.tipo_suelo_id) not in compatible:

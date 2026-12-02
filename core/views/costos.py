@@ -85,55 +85,97 @@ def _actualizar_costos(request, cultivo_id):
 
 
 def _contexto_costos(usuario, filtros, cultivo):
-    listado = costos.consultar_costos(usuario, **{
-        key: filtros[key] for key in (
-            "selected_tipo", "selected_campania", "selected_cultivo",
-            "selected_page", "selected_arrendamiento_page", "solo_pendientes",
-        )
-    })
-    tipo_codigo = listado.pop("tipo_seleccionado_codigo")
+    selected_tab = filtros["selected_tab"]
     catalogos = costos.consultar_catalogos()
-    economia.decorar_catalogos(
-        listado["page_obj"], listado["arrendamiento_page_obj"],
-        catalogos["campanias"], catalogos["tipos_costo"], costos.anio_base_costos(),
-    )
+    anio_base = costos.anio_base_costos()
+    contexto = {
+        **catalogos,
+        **{key: value for key, value in filtros.items() if key != "selected_arrendamiento_page"},
+        "show_standard_indicator_filters": (
+            selected_tab == "margenes" and filtros["mb_view"] == "lista"
+        ) or (selected_tab == "indiferencia" and filtros["ri_view"] == "lista"),
+        "show_costo_cultivo_help": False,
+        "show_costos_generales": False,
+        "show_costos_arrendamiento": False,
+        "costos": [],
+        "costos_arrendamiento": [],
+        "totales_siembra": [],
+        "selected_cultivo_obj": cultivo,
+        "costos_pendientes": 0,
+        "margenes": [],
+        "indiferencias": [],
+        "indiferencias_agrupadas": [],
+        "mb_cost_charts": [],
+        "ri_chart_data": '{"labels": [], "datasets": []}',
+        "ri_chart_has_data": False,
+        "ri_chart_legend": [],
+        "ri_chart_campaign_count": 0,
+        "ri_chart_crop_count": 0,
+        "ri_maximo": None,
+        "ri_maximo_kg": None,
+    }
+
+    if selected_tab == "detalle":
+        listado = costos.consultar_costos(usuario, **{
+            key: filtros[key] for key in (
+                "selected_tipo", "selected_campania", "selected_cultivo",
+                "selected_page", "selected_arrendamiento_page", "solo_pendientes",
+            )
+        })
+        tipo_codigo = listado.pop("tipo_seleccionado_codigo")
+        economia.decorar_catalogos(
+            listado["page_obj"], listado["arrendamiento_page_obj"],
+            catalogos["campanias"], catalogos["tipos_costo"], anio_base,
+        )
+        contexto.update({
+            **listado,
+            "costos": listado["page_obj"].object_list,
+            "costos_arrendamiento": listado["arrendamiento_page_obj"].object_list,
+            "show_costo_cultivo_help": tipo_codigo in costos.COMPONENTES_SIEMBRA,
+            "totales_siembra": [] if filtros["solo_pendientes"] else costos.consultar_totales_siembra(
+                usuario,
+                tipo_seleccionado_codigo=tipo_codigo,
+                selected_campania=filtros["selected_campania"],
+                selected_cultivo=filtros["selected_cultivo"],
+            ),
+            "costos_pendientes": costos.contar_costos_pendientes(cultivo, usuario),
+        })
+        return contexto
+
+    economia.decorar_catalogos(None, None, catalogos["campanias"], (), anio_base)
     indicator_filter_keys = ["selected_campania", "selected_cultivo"]
-    if filtros["selected_tab"] == "margenes":
+    if selected_tab == "margenes":
         indicator_filter_keys.append("selected_suelo")
     indicadores = economia.filtrar_indicadores(
         build_economic_indicators(usuario),
         **{key: filtros[key] for key in indicator_filter_keys},
     )
-    return {
-        **listado,
-        **catalogos,
-        **{key: value for key, value in filtros.items() if key != "selected_arrendamiento_page"},
-        **economia.preparar_tablas(indicadores),
-        **economia.preparar_grafico_indiferencia(indicadores, **{
-            key: filtros[key] for key in (
-                "ri_selected_campanias", "ri_selected_cultivos", "ri_cultivo_mode",
+    if selected_tab == "margenes":
+        if filtros["mb_view"] == "grafico":
+            contexto["mb_cost_charts"] = economia.preparar_graficos_margen(
+                indicadores["margins"],
+                **{
+                    key: filtros[key] for key in (
+                        "mb_selected_campanias", "mb_selected_suelos",
+                        "mb_selected_cultivos", "mb_cultivo_mode",
+                    )
+                },
             )
-        }),
-        "mb_cost_charts": economia.preparar_graficos_margen(indicadores["margins"], **{
-            key: filtros[key] for key in (
-                "mb_selected_campanias", "mb_selected_suelos", "mb_selected_cultivos", "mb_cultivo_mode",
-            )
-        }),
-        "costos": listado["page_obj"].object_list,
-        "costos_arrendamiento": listado["arrendamiento_page_obj"].object_list,
-        "show_standard_indicator_filters": (
-            filtros["selected_tab"] == "margenes" and filtros["mb_view"] == "lista"
-        ) or (filtros["selected_tab"] == "indiferencia" and filtros["ri_view"] == "lista"),
-        "show_costo_cultivo_help": tipo_codigo in costos.COMPONENTES_SIEMBRA,
-        "totales_siembra": [] if filtros["solo_pendientes"] else costos.consultar_totales_siembra(
-            usuario,
-            tipo_seleccionado_codigo=tipo_codigo,
-            selected_campania=filtros["selected_campania"],
-            selected_cultivo=filtros["selected_cultivo"],
-        ),
-        "selected_cultivo_obj": cultivo,
-        "costos_pendientes": costos.contar_costos_pendientes(cultivo, usuario),
-    }
+        else:
+            contexto.update(economia.preparar_tablas(indicadores))
+    elif selected_tab == "indiferencia":
+        if filtros["ri_view"] == "grafico":
+            contexto.update(economia.preparar_grafico_indiferencia(
+                indicadores,
+                **{
+                    key: filtros[key] for key in (
+                        "ri_selected_campanias", "ri_selected_cultivos", "ri_cultivo_mode",
+                    )
+                },
+            ))
+        else:
+            contexto.update(economia.preparar_tablas(indicadores))
+    return contexto
 
 
 @login_required(login_url="login")
@@ -161,7 +203,11 @@ def costo_list(request):
                 "cultivo_mode": filtros["ri_cultivo_mode"],
             }
         session["costos_comparaciones"] = saved_comparisons
-    cultivo = costos.obtener_cultivo(filtros["selected_cultivo"])
+    cultivo = (
+        costos.obtener_cultivo(filtros["selected_cultivo"])
+        if filtros["selected_tab"] == "detalle" or request.method == "POST"
+        else None
+    )
     if cultivo is not None:
         if has_editor_access(request.user):
             costos.preparar_costos_cultivo(request.user, cultivo)

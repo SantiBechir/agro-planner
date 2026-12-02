@@ -1,5 +1,7 @@
 from core.models import ConfiguracionCultivoUsuario
+from django.db import connection
 from django.test import TestCase, RequestFactory
+from django.test.utils import CaptureQueriesContext
 from django.contrib.auth import get_user_model
 from core.views import cultivo_list, cultivo_create
 from accounts.roles import EDITOR_ROLE, READER_ROLE, set_functional_role
@@ -120,6 +122,67 @@ class CultivoListDirectTest(TestCase):
 
         html = response.content.decode('utf-8')
         self.assertNotIn(">\n            BARBECHO\n", html)
+
+    def test_cultivo_list_query_count_is_bounded_regardless_of_crop_count(self):
+        suelo3 = TipoSuelo.objects.create(codigo="S3", nombre="Suelo 3")
+        RendimientoCultivoSuelo.objects.create(cultivo=self.cultivo, tipo_suelo=suelo3, valor=2.1)
+        campania = Campania.objects.create(codigo="C1", orden=1)
+        tipo_fsp = TipoCosto.objects.create(codigo="fsp", descripcion="Precio")
+        tipo_frc = TipoCosto.objects.create(codigo="frc", descripcion="Arrendamiento")
+        lote = Lote.objects.create(
+            usuario=self.user,
+            codigo="L1",
+            nombre="Lote 1",
+            superficie_ha=100,
+            max_cultivos_principales=2,
+            max_cultivos_secundarios=1,
+            tipo_suelo=self.suelo1,
+        )
+        for index in range(8):
+            cultivo = Cultivo.objects.create(
+                codigo=f"CROP_{index}",
+                nombre=f"Cultivo {index}",
+                tipo=Cultivo.Tipo.PRINCIPAL,
+                duracion_dias=120,
+                siembra_inicio=10,
+                siembra_fin=90,
+            )
+            for suelo_idx, suelo in enumerate((self.suelo1, self.suelo2, suelo3), start=1):
+                RendimientoCultivoSuelo.objects.create(
+                    cultivo=cultivo, tipo_suelo=suelo, valor=float(suelo_idx)
+                )
+            Costo.objects.create(
+                es_referencia=True,
+                cultivo=cultivo,
+                tipo_costo=tipo_fsp,
+                campania=campania,
+                valor=300.0,
+            )
+            Costo.objects.create(
+                usuario=self.user,
+                cultivo=cultivo,
+                tipo_costo=tipo_frc,
+                campania=campania,
+                lote=lote,
+                valor=0.0,
+                configurado=False,
+            )
+
+        for role in (EDITOR_ROLE, READER_ROLE):
+            set_functional_role(self.user, role)
+            request = self.factory.get("/cultivos/")
+            request.user = self.user
+            with CaptureQueriesContext(connection) as ctx:
+                response = cultivo_list(request)
+            self.assertEqual(response.status_code, 200)
+            self.assertLessEqual(
+                len(ctx),
+                6,
+                f"Expected <= 6 queries for role {role}, got {len(ctx)}",
+            )
+            html = response.content.decode("utf-8")
+            self.assertIn("1 costo de arrendamiento por lote pendiente", html)
+            self.assertIn("Suelo 3", html)
 
 
 class CultivoCreateDirectTest(TestCase):
