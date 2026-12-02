@@ -1,4 +1,5 @@
 from django.contrib import admin
+from django.db import connection, router, transaction
 
 from .models import (
     Ambiente,
@@ -77,6 +78,56 @@ class PrivateInline(admin.TabularInline):
         return super().formfield_for_foreignkey(db_field, request, **kwargs)
 
 
+class ProtectedPlanningDeleteAdmin:
+    """Conserva las entradas y los resultados de planificaciones guardadas."""
+
+    planning_key = None
+
+    def has_delete_permission(self, request, obj=None):
+        return request.user.is_superuser and super().has_delete_permission(request, obj)
+
+    def changelist_view(self, request, extra_context=None):
+        # La acción de borrado múltiple de Django no abre su propia transacción.
+        if request.method == "POST":
+            with transaction.atomic(using=router.db_for_write(self.model)):
+                return super().changelist_view(request, extra_context)
+        return super().changelist_view(request, extra_context)
+
+    def get_deleted_objects(self, objs, request):
+        # Serializa el borrado con la admisión de nuevas planificaciones en PostgreSQL.
+        if request.method == "POST" and connection.vendor == "postgresql":
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT pg_advisory_xact_lock(%s)", [800031])
+
+        objects = list(objs)
+        deleted, counts, permissions, protected = super().get_deleted_objects(objects, request)
+        ids = {obj.pk for obj in objects}
+        if not ids:
+            return deleted, counts, permissions, protected
+
+        field = "cultivo_id" if self.planning_key == "cultivos" else "lote_id"
+        used = set(AsignacionLoteSlot.objects.filter(**{f"{field}__in": ids})
+                   .values_list(field, flat=True))
+        for scenario, snapshot in Planificacion.objects.values_list("escenario", "datos_entrada").iterator():
+            scenario = scenario or {}
+            labels = (snapshot or {}).get("etiquetas", {})
+            references = list(scenario.get(self.planning_key, []))
+            if self.planning_key == "cultivos":
+                references.append(scenario.get("barbecho_id"))
+            references.extend(item.get("id") for item in labels.get(self.planning_key, []))
+            reference_ids = {str(ref) for ref in references}
+            used.update(pk for pk in ids if str(pk) in reference_ids)
+            if used == ids:
+                break
+
+        for obj in objects:
+            if self.planning_key == "cultivos" and obj.creado_por_id is None:
+                protected.append(f"{obj}: solo se pueden eliminar cultivos agregados por usuarios.")
+            if obj.pk in used:
+                protected.append(f"{obj}: está incluido en una planificación guardada.")
+        return deleted, counts, permissions, protected
+
+
 @admin.register(ConfiguracionCultivoUsuario)
 class ConfiguracionCultivoUsuarioAdmin(PrivateModelAdmin):
     list_display = ("usuario", "cultivo", "habilitado_optimizacion")
@@ -110,7 +161,8 @@ class NivelAntiguedadAdmin(GlobalModelAdmin):
 
 
 @admin.register(Cultivo)
-class CultivoAdmin(GlobalModelAdmin):
+class CultivoAdmin(ProtectedPlanningDeleteAdmin, GlobalModelAdmin):
+    planning_key = "cultivos"
     exclude = ("habilitado_optimizacion",)
     list_display = (
         "codigo",
@@ -132,7 +184,8 @@ class AmbienteInline(PrivateInline):
 
 
 @admin.register(Lote)
-class LoteAdmin(PrivateModelAdmin):
+class LoteAdmin(ProtectedPlanningDeleteAdmin, PrivateModelAdmin):
+    planning_key = "lotes"
     list_display = (
         "codigo",
         "nombre",
