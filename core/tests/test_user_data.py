@@ -19,7 +19,7 @@ from core.models import (
     HistorialLoteCultivo, LimiteSuperficieCultivoCampania, Lote, Planificacion,
     SetupCultivo, TipoCosto, TipoSuelo,
 )
-from core.services.costos import actualizar_costos, consultar_costos
+from core.services.costos import actualizar_costos, consultar_costos, costos_para_usuario, preparar_costos_cultivo
 from core.services.economic_indicators import build_economic_indicators
 from core.services.input_v51 import (
     InputValidationError, initialize_model_v51, persist_input_v51, read_and_validate_input_v51,
@@ -52,7 +52,9 @@ class UserSnapshotTest(TestCase):
         self.assertEqual(Cultivo.objects.count(), len(self.data.cultivos))
         self.assertEqual(Lote.objects.filter(usuario=self.one).count(), len(self.data.lotes))
         self.assertEqual(Lote.objects.filter(usuario=self.two).count(), len(self.data.lotes))
-        self.assertEqual(Costo.objects.filter(usuario=self.one).count(), len(self.data.costos))
+        self.assertEqual(costos_para_usuario(self.one).count(), len(self.data.costos))
+        self.assertFalse(Costo.objects.filter(usuario=self.one, lote__isnull=True).exists())
+        self.assertEqual(Costo.objects.filter(es_referencia=True).count(), 780)
         for (crop, campaign), (minimum, maximum) in self.data.limites.items():
             obj = LimiteSuperficieCultivoCampania.objects.get(usuario=self.one, cultivo__codigo=crop, campania__codigo=campaign)
             self.assertEqual((obj.min_ha, obj.max_ha), (minimum, maximum))
@@ -67,9 +69,13 @@ class UserSnapshotTest(TestCase):
         changed = deepcopy(self.data)
         key = next(iter(changed.costos))
         changed.costos[key] += 123
+        persist_input_v51(changed, self.one)
         counts = (Lote.objects.count(), Costo.objects.count(), HistorialLoteCultivo.objects.count())
         persist_input_v51(changed, self.one)
-        persist_input_v51(changed, self.one)
+        tipo, cultivo, campania, _ = key
+        filtro = dict(tipo_costo__codigo=tipo, cultivo__codigo=cultivo, campania__codigo=campania)
+        self.assertEqual(costos_para_usuario(self.one).get(**filtro).valor, changed.costos[key])
+        self.assertEqual(costos_para_usuario(self.two).get(**filtro).valor, self.data.costos[key])
         lot.refresh_from_db()
         self.assertFalse(lot.habilitado)
         self.assertEqual(before, list(Costo.objects.filter(usuario=self.two).order_by("pk").values()))
@@ -101,12 +107,16 @@ class UserSnapshotTest(TestCase):
         actualizar_costos(self.one, {other.pk: 999})
         other.refresh_from_db()
         self.assertEqual(other.valor, old_value)
-        own_ids = set(Costo.objects.filter(usuario=self.one).values_list("pk", flat=True))
+        shared_ids = set(Costo.objects.filter(es_referencia=True).values_list("pk", flat=True))
         listing = consultar_costos(self.one)
-        self.assertTrue(set(obj.pk for obj in listing["page_obj"]) <= own_ids)
+        self.assertTrue(set(obj.pk for obj in listing["page_obj"]) <= shared_ids)
         before = build_economic_indicators(self.one)
-        Costo.objects.filter(usuario=self.two, tipo_costo__codigo="fsp").update(valor=99999)
+        price = Costo.objects.filter(es_referencia=True, tipo_costo__codigo="fsp", cultivo__codigo="SOJA").first()
+        actualizar_costos(self.two, {price.pk: 99999})
         self.assertEqual(before, build_economic_indicators(self.one))
+        self.assertNotEqual(before, build_economic_indicators(self.two))
+        self.assertEqual(build_pyomo_input_data(self.two)["fsp_dict"][("SOJA", price.campania.codigo)], 99999)
+        self.assertEqual(build_pyomo_input_data(self.one)["fsp_dict"][("SOJA", price.campania.codigo)], price.valor)
 
     def test_enabling_a_crop_does_not_enable_it_for_another_user(self):
         crop = Cultivo.objects.first()
@@ -125,16 +135,27 @@ class UserSnapshotTest(TestCase):
         self.assertFalse(ConfiguracionCultivoUsuario.objects.get(usuario=self.one, cultivo=crop).habilitado_optimizacion)
         self.assertTrue(ConfiguracionCultivoUsuario.objects.get(usuario=self.two, cultivo=crop).habilitado_optimizacion)
 
-    def test_legacy_costs_are_hidden_and_new_accounts_have_no_enabled_crops(self):
+    def test_legacy_costs_are_hidden_and_new_accounts_inherit_catalog_defaults(self):
         user = cuenta("empty@tenant.test")
-        legacy = Costo.objects.filter(usuario=self.one, lote__isnull=True).first()
+        legacy = Costo.objects.filter(es_referencia=True).exclude(tipo_costo__codigo__in=("frc", "vr")).first()
         legacy.pk = None
-        legacy.usuario = None
+        legacy.es_referencia = False
         legacy.valor = 99999
         legacy.save()
-        self.assertFalse(consultar_costos(user)["page_obj"].object_list.exists())
-        self.assertEqual(build_economic_indicators(user), {"margins": [], "break_even": []})
-        self.assertEqual(build_pyomo_input_data(user)["i"], [])
+        self.assertTrue(consultar_costos(user)["page_obj"].object_list.exists())
+        self.assertFalse(costos_para_usuario(user).filter(pk=legacy.pk).exists())
+        self.assertFalse(costos_para_usuario(user).filter(lote__isnull=False).exists())
+        self.assertFalse(costos_para_usuario(user).filter(tipo_costo__codigo__in=("frc", "vr")).exists())
+        self.assertTrue(build_economic_indicators(user)["margins"])
+        self.assertEqual(set(build_pyomo_input_data(user)["i"]), set(self.data.cultivos))
+        self.assertFalse(ConfiguracionCultivoUsuario.objects.filter(usuario=user).exists())
+
+        # Deshabilitar un cultivo heredado crea preferencia privada sin afectar otras cuentas.
+        soja = Cultivo.objects.get(codigo="SOJA")
+        self.client.force_login(user)
+        self.assertEqual(self.client.post(reverse("cultivo_desactivar", args=[soja.pk])).status_code, 200)
+        self.assertNotIn("SOJA", build_pyomo_input_data(user)["i"])
+        self.assertIn("SOJA", build_pyomo_input_data(self.one)["i"])
 
     def test_limits_use_html_decimal_points_and_reject_nonfinite_values(self):
         limit = LimiteSuperficieCultivoCampania.objects.filter(usuario=self.one).first()
@@ -153,12 +174,71 @@ class UserSnapshotTest(TestCase):
         limit.refresh_from_db()
         self.assertEqual(limit.min_ha, 12.5)
 
-    def test_new_lot_has_pending_rental_costs_and_blocks_planning_until_reviewed(self):
+    def test_new_account_adds_a_lot_inherits_excel_rentals_and_can_plan_immediately(self):
+        user = cuenta("nuevo-productor@tenant.test")
+        soil = TipoSuelo.objects.get(codigo="S1")
+        lot = crear_lote(user, nombre="Campo Norte", ambientes=[(soil.pk, "M", 100)])
+
+        self.assertFalse(Costo.objects.filter(usuario=user, lote=lot, configurado=False).exists())
+        avena_frc = Costo.objects.get(
+            usuario=user, lote=lot, cultivo__codigo="AVENA", tipo_costo__codigo="frc", campania__codigo="C1",
+        )
+        soja_frc = Costo.objects.get(
+            usuario=user, lote=lot, cultivo__codigo="SOJA", tipo_costo__codigo="frc", campania__codigo="C1",
+        )
+        soja_vr = Costo.objects.get(
+            usuario=user, lote=lot, cultivo__codigo="SOJA", tipo_costo__codigo="vr", campania__codigo="C1",
+        )
+        self.assertEqual(avena_frc.valor, self.data.costos[("frc", "AVENA", "C1", self.data.lotes[0])])
+        self.assertEqual(soja_frc.valor, self.data.costos[("frc", "SOJA", "C1", self.data.lotes[0])])
+        self.assertEqual(soja_vr.valor, self.data.costos[("vr", "SOJA", "C1", self.data.lotes[0])])
+
+        # Puede modificar un costo de arrendamiento de forma personal sin afectar otros lotes ni cuentas.
+        actualizar_costos(user, {soja_frc.pk: 300})
+        soja_frc.refresh_from_db()
+        self.assertEqual(soja_frc.valor, 300)
+        segundo_lote = crear_lote(user, nombre="Campo Sur", ambientes=[(soil.pk, "M", 80)])
+        self.assertEqual(
+            Costo.objects.get(
+                usuario=user, lote=segundo_lote, cultivo__codigo="SOJA", tipo_costo__codigo="frc", campania__codigo="C1",
+            ).valor,
+            self.data.costos[("frc", "SOJA", "C1", self.data.lotes[0])],
+        )
+
+        # Con solo cargar el lote ya puede configurar y ejecutar una planificación real.
+        self.client.force_login(user)
+        config = self.client.get(reverse("planificacion_configuracion"))
+        self.assertEqual(config.status_code, 200)
+        self.assertContains(config, "Campo Norte")
+        self.assertContains(config, "SOJA")
+
+        campania = Campania.objects.get(codigo="C1")
+        soja = Cultivo.objects.get(codigo="SOJA")
+        plan = solicitar_planificacion(user, nombre="Primera corrida", seleccion={
+            "cantidad_campanias": "1",
+            "cultivos": [str(soja.pk)],
+            "lotes": [str(lot.pk)],
+            "limites": {f"{soja.pk}_{campania.pk}": {"min": "0", "max": "500"}},
+        })
+        self.assertTrue(run_optimization(plan.pk))
+        plan.refresh_from_db()
+        self.assertEqual(plan.estado, Planificacion.Estado.COMPLETADO)
+        self.assertEqual(
+            build_pyomo_input_data(user)["frc_dict"][("SOJA", lot.codigo, "C1")], 300,
+        )
+
+    def test_custom_crop_without_excel_reference_still_requires_rental_review_on_new_lot(self):
+        custom = Cultivo.objects.create(
+            codigo="QUINOA", nombre="Quinoa", duracion_dias=120,
+            siembra_inicio=1, siembra_fin=200, habilitado_optimizacion=False,
+        )
+        ConfiguracionCultivoUsuario.objects.create(usuario=self.one, cultivo=custom, habilitado_optimizacion=True)
         soil = TipoSuelo.objects.first()
         lot = crear_lote(self.one, nombre="Nuevo", ambientes=[(soil.pk, "M", 100)])
-        self.assertTrue(Costo.objects.filter(usuario=self.one, lote=lot, configurado=False).exists())
+        self.assertTrue(Costo.objects.filter(usuario=self.one, lote=lot, cultivo=custom, configurado=False).exists())
+        self.assertFalse(Costo.objects.filter(usuario=self.one, lote=lot, cultivo__codigo="SOJA", configurado=False).exists())
         with self.assertRaisesMessage(ValidationError, "pendientes"):
-            solicitar_planificacion(self.one, nombre="No debe omitir arrendamientos")
+            solicitar_planificacion(self.one, nombre="No debe omitir arrendamientos de cultivo propio")
 
     def test_admin_and_application_reject_foreign_objects(self):
         foreign_lot = Lote.objects.filter(usuario=self.two).first()
@@ -181,11 +261,51 @@ class UserSnapshotTest(TestCase):
 
     def test_cost_uniqueness_including_null_dimensions(self):
         for campaign_null, lot_null in ((True, True), (False, True), (False, False)):
-            obj = Costo.objects.filter(usuario=self.one, campania__isnull=campaign_null, lote__isnull=lot_null).first()
+            obj = costos_para_usuario(self.one).filter(campania__isnull=campaign_null, lote__isnull=lot_null).first()
             obj.pk = None
             with self.subTest(campaign_null=campaign_null, lot_null=lot_null):
                 with self.assertRaises(IntegrityError), transaction.atomic():
                     obj.save()
+
+    def test_base_updates_flow_to_accounts_until_they_customize_a_value(self):
+        # A pre-existing pending row must also inherit the reference.
+        key = ("tf", "SOJA", None, None)
+        lookup = dict(tipo_costo__codigo="tf", cultivo__codigo="SOJA", campania=None)
+        base = Costo.objects.get(es_referencia=True, **lookup)
+        pending = Costo.objects.create(usuario=self.one, tipo_costo=base.tipo_costo, cultivo=base.cultivo,
+                                       valor=0, configurado=False)
+        preparar_costos_cultivo(self.one, base.cultivo)
+        self.assertEqual(costos_para_usuario(self.one).get(**lookup), base)
+        actualizar_costos(self.two, {base.pk: base.valor})
+        self.assertFalse(Costo.objects.filter(usuario=self.two, **lookup).exists())
+        actualizar_costos(self.one, {base.pk: 0})
+        pending.refresh_from_db()
+        self.assertTrue(pending.configurado)
+        changed = deepcopy(self.data)
+        changed.costos[key] += .01
+        initialize_model_v51(changed)
+        self.assertEqual(costos_para_usuario(self.one).get(**lookup).valor, 0)
+        self.assertEqual(costos_para_usuario(self.two).get(**lookup).valor, changed.costos[key])
+        persist_input_v51(changed, self.one)
+        self.assertEqual(costos_para_usuario(self.one).get(**lookup), base)
+
+    def test_new_account_edits_the_same_effective_price_from_either_screen(self):
+        user = cuenta("editor-nuevo@tenant.test")
+        self.client.force_login(user)
+        price = Costo.objects.get(es_referencia=True, cultivo__codigo="SOJA", tipo_costo__codigo="fsp", campania__codigo="C1")
+        filtros = f"cultivo={price.cultivo_id}&campania={price.campania_id}"
+        detalle = reverse("costo_list") + f"?{filtros}&tipo={price.tipo_costo_id}"
+        parametros = reverse("planificacion_parametros") + f"?{filtros}&seccion=precios"
+        self.assertContains(self.client.get(detalle), "Base del Excel")
+        self.assertContains(self.client.get(parametros), f'name="valor_{price.pk}"')
+        self.assertFalse(Costo.objects.filter(usuario=user).exists())
+        self.client.post(detalle, {f"costo_{price.pk}": "321,25"})
+        propio = Costo.objects.get(usuario=user)
+        self.assertEqual(propio.valor, 321.25)
+        self.assertContains(self.client.post(parametros, {f"valor_{propio.pk}": "315"}), "Valores guardados: 1.")
+        self.assertEqual(consultar_costos(user, selected_tipo=price.tipo_costo_id,
+                                         selected_campania=price.campania_id, selected_cultivo=price.cultivo_id)["page_obj"][0].valor, 315)
+        self.assertEqual(costos_para_usuario(self.two).get(pk=price.pk).valor, price.valor)
 
     def test_cli_requires_existing_user_and_validation_never_writes(self):
         path = str(settings.BASE_DIR / "docs" / "Input v5.1.xlsx")

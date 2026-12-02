@@ -146,6 +146,12 @@ class LoteAdmin(PrivateModelAdmin):
     search_fields = ("codigo", "nombre")
     inlines = [AmbienteInline]
 
+    def save_model(self, request, obj, form, change):
+        super().save_model(request, obj, form, change)
+        if not change:
+            from core.services.arrendamientos import completar_arrendamientos
+            completar_arrendamientos(Lote.objects.filter(pk=obj.pk))
+
 
 @admin.register(TipoCosto)
 class TipoCostoAdmin(GlobalModelAdmin):
@@ -158,6 +164,11 @@ class CostoAdmin(PrivateModelAdmin):
     list_display = ("usuario", "cultivo", "tipo_costo", "valor", "campania", "lote")
     list_filter = ("tipo_costo", "campania", "lote")
     search_fields = ("cultivo__codigo", "tipo_costo__codigo")
+
+    def get_readonly_fields(self, request, obj=None):
+        if obj and obj.es_referencia:
+            return ("usuario", "lote", "configurado", "cultivo", "tipo_costo", "campania")
+        return super().get_readonly_fields(request, obj)
 
 
 @admin.register(LimiteSuperficieCultivoCampania)

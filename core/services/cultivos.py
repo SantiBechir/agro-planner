@@ -6,13 +6,29 @@ from math import isfinite
 
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
+from django.db.models import Exists, OuterRef
 
 from core.models import (
     AsignacionLoteSlot, ConfiguracionCultivoUsuario, CompatibilidadCultivoSuelo,
     Costo, Cultivo, HistorialLoteCultivo, LimiteSuperficieCultivoCampania,
-    RendimientoCultivoSuelo, TipoSuelo,
+    RendimientoCultivoSuelo, RendimientoCultivoSueloUsuario, TipoSuelo,
 )
-from core.services.authorization import require_editor
+from core.services.authorization import require_authenticated, require_editor
+
+
+def cultivos_habilitados_para_usuario(usuario):
+    """Cultivos habilitados para el usuario: preferencia personal o catálogo base del Excel."""
+    require_authenticated(usuario)
+    config_propia = ConfiguracionCultivoUsuario.objects.filter(
+        usuario=usuario, cultivo_id=OuterRef("pk"),
+    )
+    tiene_referencia = Costo.objects.filter(
+        es_referencia=True, cultivo_id=OuterRef("pk"),
+    )
+    return Cultivo.objects.filter(
+        Exists(config_propia.filter(habilitado_optimizacion=True))
+        | (~Exists(config_propia) & Exists(tiene_referencia))
+    )
 
 
 def crear_cultivo(actor, *, nombre, tipo, duracion_dias, siembra_inicio_fecha,
@@ -104,6 +120,7 @@ def eliminar_cultivo(actor, *, cultivo_id):
             or AsignacionLoteSlot.objects.filter(cultivo=cultivo).exists()
             or Costo.objects.filter(cultivo=cultivo, usuario__isnull=False).exclude(usuario=actor).exists()
             or ConfiguracionCultivoUsuario.objects.filter(cultivo=cultivo).exclude(usuario=actor).exists()
+            or RendimientoCultivoSueloUsuario.objects.filter(cultivo=cultivo).exclude(usuario=actor).exists()
             or LimiteSuperficieCultivoCampania.objects.filter(cultivo=cultivo, usuario__isnull=False).exclude(usuario=actor).exists()
         ):
             raise ValidationError(

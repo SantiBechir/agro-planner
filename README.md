@@ -36,10 +36,11 @@ La [inspección de seguridad](docs/auditoria-seguridad.md) y la
 [guía de despliegue con HTTPS](docs/despliegue-seguro.md) describen las protecciones,
 los límites de la revisión y la configuración requerida antes de publicar.
 
-Los datos económicos, lotes, ambientes, historiales, límites y habilitaciones
-son privados de cada cuenta. Los cultivos, rendimientos de referencia, suelos,
-calendario y reglas del modelo siguen compartidos. La carga del Excel es
-explícita: ver [datos por usuario y puesta en marcha](docs/datos-por-usuario.md).
+Los precios y costos generales del Excel son la base compartida. Cada cuenta
+puede personalizarlos y tiene sus propios arrendamientos por lote, ambientes,
+lotes, historiales, límites y habilitaciones. También se comparten los cultivos,
+rendimientos de referencia, suelos, calendario y reglas del modelo. La carga del
+Excel se describe en [datos por usuario y puesta en marcha](docs/datos-por-usuario.md).
 
 La autenticación usa el correo electrónico como identificador. Los usuarios se
 crean explícitamente con `createsuperuser` o desde Django Admin; ninguna

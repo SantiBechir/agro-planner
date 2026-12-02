@@ -4,9 +4,10 @@ from collections import defaultdict
 
 from django.db.models import Q
 
-from core.models import Campania, CompatibilidadCultivoSuelo, Costo, Cultivo, Lote
+from core.models import Campania, CompatibilidadCultivoSuelo, Cultivo, Lote
 from core.services.authorization import require_authenticated
-from core.services.costos import calcular_sc_para_cultivo_campania
+from core.services.costos import calcular_sc_para_cultivo_campania, costos_para_usuario
+from core.services.rendimientos import rendimientos_para_usuario
 
 
 # Escenarios de productividad del modelo v5.1.
@@ -21,18 +22,12 @@ def build_economic_indicators(usuario):
     """
     require_authenticated(usuario)
     barbecho_q = Q(codigo__iexact="BARBECHO") | Q(nombre__iexact="BARBECHO")
-    cultivos = list(Cultivo.objects.filter(costo__usuario=usuario).exclude(barbecho_q).distinct().order_by("codigo"))
+    cultivos = list(Cultivo.objects.filter(pk__in=costos_para_usuario(usuario).values("cultivo_id")).exclude(barbecho_q).order_by("codigo"))
     campanias = list(Campania.objects.order_by("orden"))
 
     values = _cost_values(cultivos, usuario)
     rental_by_crop_campaign = _average_rental_per_hectare(cultivos, campanias, usuario)
-    yield_by_crop_soil = {
-        (rendimiento.cultivo_id, rendimiento.tipo_suelo_id): rendimiento.valor
-        for cultivo in cultivos
-        for rendimiento in cultivo.rendimientocultivosuelo_set.select_related(
-            "tipo_suelo"
-        )
-    }
+    yield_by_crop_soil = rendimientos_para_usuario(usuario, cultivos)
     soils_by_crop = defaultdict(list)
     for compatibility in CompatibilidadCultivoSuelo.objects.filter(
         cultivo__in=cultivos, compatible=True
@@ -79,7 +74,7 @@ def build_economic_indicators(usuario):
 
 def _cost_values(cultivos, usuario):
     values = {}
-    for costo in Costo.objects.filter(usuario=usuario, cultivo__in=cultivos).select_related(
+    for costo in costos_para_usuario(usuario).filter(cultivo__in=cultivos).select_related(
         "tipo_costo"
     ):
         values[(costo.cultivo_id, costo.tipo_costo.codigo, costo.campania_id, costo.lote_id)] = costo.valor

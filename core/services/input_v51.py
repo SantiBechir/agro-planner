@@ -35,6 +35,7 @@ from django.db import transaction
 from django.contrib.auth import get_user_model
 
 from core.services.authorization import require_authenticated
+from core.services.arrendamientos import completar_arrendamientos
 from core.services.costos import COMPONENTES_SIEMBRA, calcular_costo_siembra
 
 
@@ -737,6 +738,17 @@ def initialize_model_v51(data):
     """Crea referencias faltantes; nunca reemplaza las reglas instaladas."""
     stats = ImportStats()
     _check_model(data, stats, initialize=True)
+    crops = Cultivo.objects.in_bulk(data.cultivos, field_name="codigo")
+    campaigns = Campania.objects.in_bulk(data.campanias, field_name="codigo")
+    types = TipoCosto.objects.in_bulk(field_name="codigo")
+    first_lot = data.lotes[0] if data.lotes else None
+    for (code, crop, campaign, lot), value in data.costos.items():
+        if lot is None or (code in ("frc", "vr") and lot == first_lot):
+            _upsert(Costo, {
+                "es_referencia": True, "cultivo": crops[crop], "tipo_costo": types[code],
+                "campania": campaigns.get(campaign),
+            }, {"valor": value}, stats, "Costo de referencia")
+    completar_arrendamientos(Lote.objects.all())
     return stats
 
 
@@ -775,9 +787,23 @@ def persist_input_v51(data: InputV51Data, usuario) -> ImportStats:
         _upsert(ConfiguracionCultivoUsuario, {"usuario": usuario, "cultivo": crop},
                 {"habilitado_optimizacion": True}, stats, "ConfiguracionCultivoUsuario")
     ConfiguracionCultivoUsuario.objects.filter(usuario=usuario).exclude(cultivo__codigo__in=data.cultivos).update(habilitado_optimizacion=False)
+    for crop_id in Costo.objects.filter(es_referencia=True).exclude(
+        cultivo__codigo__in=data.cultivos,
+    ).values_list("cultivo_id", flat=True).distinct():
+        ConfiguracionCultivoUsuario.objects.update_or_create(
+            usuario=usuario, cultivo_id=crop_id, defaults={"habilitado_optimizacion": False},
+        )
     cost_types = {obj.codigo: obj for obj in TipoCosto.objects.filter(codigo__in=[item[0] for item in COST_TYPES])}
+    referencias = {
+        (tipo, cultivo, campania): valor
+        for tipo, cultivo, campania, valor in Costo.objects.filter(es_referencia=True).values_list(
+            "tipo_costo__codigo", "cultivo__codigo", "campania__codigo", "valor",
+        )
+    }
     costs = []
     for (type_code, crop_code, campaign_code, lot_code), value in data.costos.items():
+        if lot_code is None and referencias.get((type_code, crop_code, campaign_code)) == value:
+            continue
         costs.append(({
             "usuario": usuario, "tipo_costo": cost_types[type_code], "cultivo": crops[crop_code],
             "campania": campaigns[campaign_code] if campaign_code else None,
