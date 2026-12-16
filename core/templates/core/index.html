@@ -298,8 +298,15 @@ Control - AgroPlanner{% endblock %} {% block content %}
               <p class="text-[10px] text-emerald-200 tracking-wider">
                 {{ request.user.functional_role|upper }}
               </p>
+              <form action="{% url 'password_change_request' %}" method="post" class="mt-0.5">
+                {% csrf_token %}
+                <button type="submit" class="text-[10px] font-semibold text-emerald-200 hover:text-white hover:underline">
+                  Cambiar contraseña
+                </button>
+              </form>
             </div>
           </div>
+
           <form action="{% url 'logout' %}" method="post">
           {% csrf_token %}
           <button
@@ -367,6 +374,15 @@ Control - AgroPlanner{% endblock %} {% block content %}
 
     <!-- Área de Contenido Dinámico -->
     <main id="main-content" class="flex-1 overflow-y-auto p-6 md:p-8 relative">
+      {% if messages %}
+        <div class="mb-6 space-y-2">
+          {% for message in messages %}
+            <div class="rounded-xl border px-4 py-3 text-sm font-semibold {% if 'error' in message.tags %}border-red-200 bg-red-50 text-red-700{% else %}border-emerald-200 bg-emerald-50 text-[#2f5e31]{% endif %}">
+              {{ message }}
+            </div>
+          {% endfor %}
+        </div>
+      {% endif %}
       <!-- Dashboard Home por defecto (Cajas Blancas con Glassmorphism) -->
       <div class="space-y-8 max-w-7xl mx-auto">
         <div

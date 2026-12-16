@@ -24,20 +24,13 @@
             <h3 class="text-xl font-bold text-[#2f5e31] mb-6 text-center">Iniciar Sesión</h3>
             
             {% if messages %}
-            <div class="mb-5 rounded-xl bg-red-50 border border-red-200 p-4">
-                <div class="flex">
-                    <div class="flex-shrink-0">
-                        <svg class="h-5 w-5 text-red-500" viewBox="0 0 20 20" fill="currentColor">
-                            <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clip-rule="evenodd" />
-                        </svg>
-                    </div>
-                    <div class="ml-3">
-                        {% for message in messages %}
-                        <p class="text-sm font-semibold text-red-700 leading-normal">{{ message }}</p>
-                        {% endfor %}
-                    </div>
-                </div>
-            </div>
+              <div class="mb-5 space-y-2">
+                {% for message in messages %}
+                  <div class="rounded-xl border px-4 py-3 text-sm font-semibold leading-normal {% if 'error' in message.tags %}border-red-200 bg-red-50 text-red-700{% else %}border-emerald-200 bg-emerald-50 text-[#2f5e31]{% endif %}">
+                    {{ message }}
+                  </div>
+                {% endfor %}
+              </div>
             {% endif %}
 
             <form class="space-y-5" action="{% url 'login' %}" method="POST">
@@ -66,6 +59,7 @@
                         Ingresar
                     </button>
                 </div>
+                <a href="{% url 'password_recovery_request' %}" class="block text-center text-sm font-semibold text-[#2f5e31] hover:underline">¿Olvidaste tu contraseña?</a>
             </form>
         </div>
     </div>

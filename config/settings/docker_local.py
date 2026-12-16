@@ -14,3 +14,12 @@ CSRF_COOKIE_SECURE = False
 SECURE_HSTS_SECONDS = 0
 SECURE_PROXY_SSL_HEADER = None
 TRUST_PROXY_CLIENT_IP = False
+
+# Por defecto, en local el enlace se escribe en los logs. Al definir EMAIL_BACKEND
+# en .env se puede usar un proveedor SMTP real sin cambiar código.
+from decouple import config
+
+EMAIL_BACKEND = config(
+    "EMAIL_BACKEND",
+    default="django.core.mail.backends.console.EmailBackend",
+)
