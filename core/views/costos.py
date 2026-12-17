@@ -4,6 +4,7 @@ from django.core.exceptions import ValidationError
 from django.shortcuts import render
 
 from accounts.roles import has_editor_access
+from core import unidades
 from core.presentation import economia
 from core.services import costos
 from core.services.cultivos import cultivos_habilitados_para_usuario
@@ -67,6 +68,7 @@ def _actualizar_costos(request, cultivo_id):
         for key, value in request.POST.items() if key.startswith("costo_")
         and value != request.POST.get(f"original_{key}")
     }
+    valores = costos.costos_desde_vista(valores, unidades.unidad_usuario(request.user))
     try:
         resultado = costos.actualizar_costos(
             request.user, valores, cultivo_id=cultivo_id,
@@ -84,7 +86,19 @@ def _actualizar_costos(request, cultivo_id):
     return resultado
 
 
+def _decorar_costos_vista(costos_lista, unidad):
+    etiquetas = unidades.etiquetas(unidad)
+    for costo in costos_lista:
+        codigo = costo.tipo_costo.codigo
+        por_masa = codigo in unidades.COSTOS_POR_MASA
+        valor = unidades.costo_a_vista(codigo, costo.valor, unidad)
+        costo.valor_vista = round(valor, 6) if por_masa and valor is not None else valor
+        costo.unidad_vista = etiquetas["precio"] if por_masa else costo.tipo_costo.unidad
+        costo.decimales_vista = etiquetas["formato_precio"] if por_masa else "2g"
+
+
 def _contexto_costos(usuario, filtros, cultivo):
+    unidad = unidades.unidad_usuario(usuario)
     selected_tab = filtros["selected_tab"]
     catalogos = costos.consultar_catalogos()
     anio_base = costos.anio_base_costos()
@@ -112,7 +126,7 @@ def _contexto_costos(usuario, filtros, cultivo):
         "ri_chart_campaign_count": 0,
         "ri_chart_crop_count": 0,
         "ri_maximo": None,
-        "ri_maximo_kg": None,
+        "ri_maximo_valor": None,
     }
 
     if selected_tab == "detalle":
@@ -127,6 +141,8 @@ def _contexto_costos(usuario, filtros, cultivo):
             listado["page_obj"], listado["arrendamiento_page_obj"],
             catalogos["campanias"], catalogos["tipos_costo"], anio_base,
         )
+        _decorar_costos_vista(listado["page_obj"].object_list, unidad)
+        _decorar_costos_vista(listado["arrendamiento_page_obj"].object_list, unidad)
         contexto.update({
             **listado,
             "costos": listado["page_obj"].object_list,
@@ -160,6 +176,7 @@ def _contexto_costos(usuario, filtros, cultivo):
                         "mb_selected_cultivos", "mb_cultivo_mode",
                     )
                 },
+                unidad=unidad,
             )
         else:
             contexto.update(economia.preparar_tablas(indicadores))
@@ -172,6 +189,7 @@ def _contexto_costos(usuario, filtros, cultivo):
                         "ri_selected_campanias", "ri_selected_cultivos", "ri_cultivo_mode",
                     )
                 },
+                unidad=unidad,
             ))
         else:
             contexto.update(economia.preparar_tablas(indicadores))
@@ -189,19 +207,21 @@ def costo_list(request):
     )
     if session is not None:
         session["costos_ultima_subpestana"] = filtros["selected_tab"]
-        if filtros["selected_tab"] == "margenes":
-            saved_comparisons["margenes"] = {
-                "campanias": filtros["mb_selected_campanias"],
-                "suelos": filtros["mb_selected_suelos"],
-                "cultivos": filtros["mb_selected_cultivos"],
-                "cultivo_mode": filtros["mb_cultivo_mode"],
+        prefijo = {"margenes": "mb", "indiferencia": "ri"}.get(filtros["selected_tab"])
+        if prefijo:
+            # Campañas y cultivos se comparten entre Márgenes y Rendimiento de
+            # indiferencia; los suelos solo existen en Márgenes.
+            compartido = {
+                "campanias": filtros[f"{prefijo}_selected_campanias"],
+                "cultivos": filtros[f"{prefijo}_selected_cultivos"],
+                "cultivo_mode": filtros[f"{prefijo}_cultivo_mode"],
             }
-        elif filtros["selected_tab"] == "indiferencia":
-            saved_comparisons["indiferencia"] = {
-                "campanias": filtros["ri_selected_campanias"],
-                "cultivos": filtros["ri_selected_cultivos"],
-                "cultivo_mode": filtros["ri_cultivo_mode"],
-            }
+            suelos = (
+                filtros["mb_selected_suelos"] if prefijo == "mb"
+                else saved_comparisons.get("margenes", {}).get("suelos", [])
+            )
+            saved_comparisons["margenes"] = {**compartido, "suelos": suelos}
+            saved_comparisons["indiferencia"] = dict(compartido)
         session["costos_comparaciones"] = saved_comparisons
     cultivo = (
         costos.obtener_cultivo(filtros["selected_cultivo"])

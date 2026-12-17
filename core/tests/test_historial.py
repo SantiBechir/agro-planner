@@ -16,6 +16,7 @@ class LoteHistorialAddTest(TestCase):
             first_name="Test",
             last_name="User",
             password="password",
+            unidad_masa="kg",  # el historial se cargaba en kg/ha
         )
         set_functional_role(self.user, EDITOR_ROLE)
         self.factory = RequestFactory()
@@ -65,6 +66,17 @@ class LoteHistorialAddTest(TestCase):
         self.assertEqual(
             registros.get(cultivo=self.soja).rendimiento_kg_ha, 2800.0
         )
+
+    def test_rendimiento_en_toneladas_se_guarda_en_kg(self):
+        self.user.unidad_masa = "t"
+        self.user.save(update_fields=["unidad_masa"])
+        self._post_historial({
+            "anio_inicio": "2024",
+            "cultivo_1": str(self.trigo.id),
+            "rendimiento_1": "3,2",
+        })
+        registro = HistorialLoteCultivo.objects.get(lote=self.lote, cultivo=self.trigo)
+        self.assertEqual(registro.rendimiento_kg_ha, 3200.0)
 
     def test_reload_same_campaign_updates_instead_of_duplicating(self):
         self._post_historial({
@@ -226,6 +238,7 @@ class LoteListHistorialGroupingTest(TestCase):
             first_name="Test",
             last_name="User",
             password="password",
+            unidad_masa="kg",  # el historial se cargaba en kg/ha
         )
         set_functional_role(self.user, EDITOR_ROLE)
         self.factory = RequestFactory()
@@ -284,10 +297,20 @@ class LoteListHistorialGroupingTest(TestCase):
         # Internal CH codes must not appear in producer-facing HTML
         self.assertNotIn("CH2018", html)
         # Double crop shares the same campaign row, with yields shown
-        self.assertIn("TRIGO (3200 kg/ha)", html)
-        self.assertIn("SOJA (2800 kg/ha)", html)
+        self.assertIn("TRIGO (3.200 kg/ha)", html)
+        self.assertIn("SOJA (2.800 kg/ha)", html)
         # Campaign without yield shows just the crop name
         self.assertNotIn("(None kg/ha)", html)
+
+    def test_historial_se_muestra_en_toneladas_si_el_usuario_lo_elige(self):
+        HistorialLoteCultivo.objects.create(
+            lote=self.lote, cultivo=self.trigo,
+            campania_historica=self.ch1, rendimiento_kg_ha=3200,
+        )
+        self.user.unidad_masa = "t"
+        self.user.save(update_fields=["unidad_masa"])
+        html = self._get_lotes_html()
+        self.assertIn("TRIGO (3,20 t/ha)", html)
 
     def test_free_year_select_offers_last_15_campaigns(self):
         html = self._get_lotes_html()

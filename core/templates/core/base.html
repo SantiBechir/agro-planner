@@ -30,6 +30,7 @@
 
             if (canvas._chart) canvas._chart.destroy();
             const data = JSON.parse(canvas.dataset.chart);
+            const unit = canvas.dataset.unit || 'kg/ha';
             canvas._chart = new Chart(canvas, {
                 type: 'bar',
                 data,
@@ -42,7 +43,7 @@
                         legend: { display: false },
                         tooltip: {
                             callbacks: {
-                                label: (context) => `${context.dataset.label}: ${new Intl.NumberFormat('es-AR').format(context.raw)} kg/ha`
+                                label: (context) => `${context.dataset.label}: ${new Intl.NumberFormat('es-AR').format(context.raw)} ${unit}`
                             }
                         }
                     },
@@ -50,7 +51,7 @@
                         x: { grid: { display: false }, ticks: { font: { weight: 'bold' } } },
                         y: {
                             beginAtZero: true,
-                            title: { display: true, text: 'kg/ha', font: { weight: 'bold' } },
+                            title: { display: true, text: unit, font: { weight: 'bold' } },
                             ticks: { callback: (value) => new Intl.NumberFormat('es-AR').format(value) }
                         }
                     }
@@ -130,13 +131,20 @@
                     ? Array.from(root.querySelectorAll(`input[name="${sourcePrefix}_cultivo"]:checked`)).map((input) => input.value)
                     : [root.querySelector('select[name="cultivo"]')?.value].filter(Boolean);
                 if (hasComparisonPicker || campaigns.length || crops.length) {
-                    savedSelections[sourceTab] = {
+                    // Márgenes y Rendimiento de indiferencia comparten campañas y cultivos.
+                    const selection = {
                         campaigns,
                         crops,
                         cropMode: root.querySelector(`#${sourcePrefix}-cultivo-mode`)?.value || 'selected',
                     };
+                    savedSelections.margenes = { ...selection, campaigns: [...campaigns], crops: [...crops] };
+                    savedSelections.indiferencia = { ...selection, campaigns: [...campaigns], crops: [...crops] };
                 }
-                sessionStorage.setItem(savedKey, JSON.stringify(savedSelections));
+                try {
+                    sessionStorage.setItem(savedKey, JSON.stringify(savedSelections));
+                } catch (_) {
+                    // A storage failure must not block tab navigation.
+                }
             }
 
             if (targetTab !== 'detalle') {
@@ -149,14 +157,6 @@
 
             htmx.ajax('GET', `${endpoint}?${params.toString()}`, '#main-content');
             root.scrollTo({ top: 0, behavior: 'smooth' });
-        }
-        function formatRiMaximumYield() {
-            document.querySelectorAll('p').forEach((element) => {
-                const match = element.textContent.trim().match(/^(\d+) kg\/ha$/);
-                if (match) {
-                    element.textContent = `${new Intl.NumberFormat('es-AR').format(Number(match[1]))} kg/ha`;
-                }
-            });
         }
         function toggleRiCropPicker() {
             const picker = document.getElementById('ri-crop-picker');
@@ -244,12 +244,26 @@
             syncMbCropSelection();
             document.getElementById('mb-crop-picker')?.classList.add('hidden');
         }
+        // Al cambiar la unidad global (t/kg) se vuelve a pedir la vista actual
+        // para que el servidor la muestre convertida.
+        let lastMainContentUrl = null;
+        document.addEventListener('htmx:afterRequest', (event) => {
+            const detail = event.detail;
+            if (!detail.successful || detail.target?.id !== 'main-content') return;
+            if ((detail.requestConfig?.verb || '').toLowerCase() !== 'get') return;
+            lastMainContentUrl = detail.xhr?.responseURL || detail.pathInfo?.requestPath || null;
+        });
+        document.addEventListener('unidad-cambiada', () => {
+            if (lastMainContentUrl) {
+                htmx.ajax('GET', lastMainContentUrl, '#main-content');
+            } else {
+                window.location.reload();
+            }
+        });
         document.addEventListener('DOMContentLoaded', renderIndifferenceChart);
         document.addEventListener('htmx:afterSettle', renderIndifferenceChart);
         document.addEventListener('DOMContentLoaded', renderMarginCharts);
         document.addEventListener('htmx:afterSettle', renderMarginCharts);
-        document.addEventListener('DOMContentLoaded', formatRiMaximumYield);
-        document.addEventListener('htmx:afterSettle', formatRiMaximumYield);
         document.addEventListener('DOMContentLoaded', syncRiCropSelection);
         document.addEventListener('htmx:afterSettle', syncRiCropSelection);
         document.addEventListener('DOMContentLoaded', syncMbCropSelection);

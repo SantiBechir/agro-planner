@@ -22,4 +22,6 @@ urlpatterns = [
     path("planificaciones/ejecutar/", views.ejecutar_optimizacion, name="ejecutar_optimizacion"),
     path("planificaciones/<int:pk>/estado/", views.planificacion_status, name="planificacion_status"),
     path("planificaciones/<int:pk>/estado/partial/", views.planificacion_status_partial, name="planificacion_status_partial"),
+    path("planificaciones/<int:pk>/reporte/", views.planificacion_reporte, name="planificacion_reporte"),
+    path("preferencias/unidad/", views.preferencia_unidad, name="preferencia_unidad"),
 ]

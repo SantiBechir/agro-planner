@@ -49,6 +49,13 @@ class User(AbstractUser):
     email = models.EmailField("correo electrónico", unique=True)
     first_name = models.CharField("nombre", max_length=150)
     last_name = models.CharField("apellido", max_length=150)
+    unidad_masa = models.CharField(
+        "unidad de masa",
+        max_length=2,
+        choices=[("t", "Toneladas"), ("kg", "Kilogramos")],
+        default="t",
+        help_text="Unidad en la que el usuario ve y carga rindes, producción y precios por masa.",
+    )
 
     USERNAME_FIELD = "email"
     REQUIRED_FIELDS = ["first_name", "last_name"]

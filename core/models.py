@@ -72,6 +72,14 @@ class Cultivo(models.Model):
         blank=True,
         related_name="cultivos_creados",
     )
+    origen_usuario_verificado = models.BooleanField(
+        default=False,
+        verbose_name="Origen de usuario verificado",
+        help_text=(
+            "Marcar solo si se comprobó que este cultivo fue agregado por un usuario "
+            "y no tiene creador registrado. Esto permite solicitar su eliminación."
+        ),
+    )
     tipo = models.CharField(
         max_length=20, choices=Tipo.choices, default=Tipo.OTRO
     )

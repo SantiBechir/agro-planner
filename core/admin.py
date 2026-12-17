@@ -121,8 +121,11 @@ class ProtectedPlanningDeleteAdmin:
                 break
 
         for obj in objects:
-            if self.planning_key == "cultivos" and obj.creado_por_id is None:
-                protected.append(f"{obj}: solo se pueden eliminar cultivos agregados por usuarios.")
+            if (self.planning_key == "cultivos" and obj.creado_por_id is None
+                    and not obj.origen_usuario_verificado):
+                protected.append(
+                    f"{obj}: no tiene creador registrado ni origen de usuario verificado."
+                )
             if obj.pk in used:
                 protected.append(f"{obj}: está incluido en una planificación guardada.")
         return deleted, counts, permissions, protected

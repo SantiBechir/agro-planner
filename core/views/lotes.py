@@ -8,9 +8,27 @@ from django.shortcuts import get_object_or_404, render
 from django.views.decorators.http import require_POST
 
 from accounts.roles import editor_required
+from core import unidades
 from core.models import CampaniaHistorica, Cultivo, HistorialLoteCultivo, Lote, TipoSuelo
 from core.services import historial, lotes
 from core.services.orden_lotes import ordenar_por_codigo_lote
+
+
+def _rinde_historial_a_vista(kg_ha, unidad):
+    """El historial se guarda en kg/ha; se muestra en la unidad elegida."""
+    if kg_ha is None:
+        return None
+    return round(unidades.masa_a_vista(kg_ha / unidades.KG_POR_TONELADA, unidad), 3)
+
+
+def _rinde_historial_desde_vista(raw, unidad):
+    if not raw or unidades.normalizar(unidad) == unidades.KILOGRAMOS:
+        return raw
+    try:
+        valor = float(raw.replace(",", "."))
+    except ValueError:
+        return raw  # el servicio informa el error de validación
+    return repr(round(unidades.masa_desde_vista(valor, unidad) * unidades.KG_POR_TONELADA, 3))
 
 
 @login_required(login_url="login")
@@ -35,11 +53,13 @@ def lote_list(
         )
     )
     lotes = ordenar_por_codigo_lote(lotes)
+    unidad = unidades.unidad_usuario(request.user)
 
     for lote in lotes:
         # Group history by campaign: one entry per campaign holding 1-2 crops
         campanias_map = {}
         for h in lote.historial_registros:
+            h.rendimiento_vista = _rinde_historial_a_vista(h.rendimiento_kg_ha, unidad)
             key = h.campania_historica_id
             if key not in campanias_map:
                 campanias_map[key] = {
@@ -59,10 +79,10 @@ def lote_list(
         for campania in lote.historial:
             cultivos_historial = campania["cultivos"]
             campania["cultivo_1"] = cultivos_historial[0].cultivo
-            campania["rendimiento_1"] = cultivos_historial[0].rendimiento_kg_ha
+            campania["rendimiento_1"] = cultivos_historial[0].rendimiento_vista
             if len(cultivos_historial) > 1:
                 campania["cultivo_2"] = cultivos_historial[1].cultivo
-                campania["rendimiento_2"] = cultivos_historial[1].rendimiento_kg_ha
+                campania["rendimiento_2"] = cultivos_historial[1].rendimiento_vista
 
     # Load window: any finished campaign within the last 15 years
     base_year = CampaniaHistorica.anio_base_actual()
@@ -156,14 +176,15 @@ def lote_toggle(request, pk):
 @require_POST
 def lote_historial_add(request, pk):
     get_object_or_404(Lote, pk=pk, usuario=request.user)
+    unidad = unidades.unidad_usuario(request.user)
     try:
         campania, lote = historial.cargar_historial(
             request.user, pk,
             anio_inicio=(request.POST.get("anio_inicio") or "").strip(),
             cultivo_1_id=request.POST.get("cultivo_1"),
             cultivo_2_id=(request.POST.get("cultivo_2") or "").strip(),
-            rendimiento_1=(request.POST.get("rendimiento_1") or "").strip(),
-            rendimiento_2=(request.POST.get("rendimiento_2") or "").strip(),
+            rendimiento_1=_rinde_historial_desde_vista((request.POST.get("rendimiento_1") or "").strip(), unidad),
+            rendimiento_2=_rinde_historial_desde_vista((request.POST.get("rendimiento_2") or "").strip(), unidad),
         )
     except ValidationError as exc:
         messages.error(request, exc.messages[0])

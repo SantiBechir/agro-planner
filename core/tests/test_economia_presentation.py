@@ -77,7 +77,7 @@ class EconomicPresentationTest(SimpleTestCase):
         )
         self.assertFalse(result["ri_chart_has_data"])
         self.assertEqual(json.loads(result["ri_chart_data"]), {"labels": [], "datasets": []})
-        self.assertIsNone(result["ri_maximo_kg"])
+        self.assertIsNone(result["ri_maximo_valor"])
 
     def test_break_even_graph_units_missing_values_and_campaign_colors(self):
         rows = [
@@ -89,15 +89,23 @@ class EconomicPresentationTest(SimpleTestCase):
         ]
         result = economia.preparar_grafico_indiferencia(
             {"break_even": rows}, ri_selected_campanias=[],
-            ri_selected_cultivos=[], ri_cultivo_mode="all",
+            ri_selected_cultivos=[], ri_cultivo_mode="all", unidad="kg",
         )
         data = json.loads(result["ri_chart_data"])
         self.assertEqual(data["labels"], ["SOJA", "TRIGO"])
         self.assertEqual([d["data"] for d in data["datasets"]], [[700, 500], [None, 800]])
         self.assertEqual(data["datasets"][0]["backgroundColor"], "#4d8b4f")
         self.assertEqual(data["datasets"][1]["backgroundColor"], "#4f86d9")
-        self.assertEqual(result["ri_maximo_kg"], 800)
+        self.assertEqual(result["ri_maximo_valor"], 800)
         self.assertEqual(result["ri_chart_campaign_count"], 2)
+
+        en_toneladas = economia.preparar_grafico_indiferencia(
+            {"break_even": rows}, ri_selected_campanias=[],
+            ri_selected_cultivos=[], ri_cultivo_mode="all",
+        )
+        datos_t = json.loads(en_toneladas["ri_chart_data"])
+        self.assertEqual([d["data"] for d in datos_t["datasets"]], [[0.7, 0.5], [None, 0.8]])
+        self.assertEqual(en_toneladas["ri_maximo_valor"], 0.8)
 
     def test_tables_preserve_missing_levels_and_break_even(self):
         data = economia.preparar_tablas({"margins": [self.margin_row()], "break_even": [self.break_even_row()]})
