@@ -5,6 +5,7 @@ from itertools import product
 from django.core.paginator import Paginator
 from django.db.models import Q
 
+from core import unidades
 from core.models import Campania, Cultivo, Lote, TipoCosto, TipoSuelo
 from core.presentation.economia import TRADUCCIONES_TIPO_COSTO
 from core.services.costos import COMPONENTES_SIEMBRA, costos_para_usuario
@@ -58,6 +59,31 @@ def _pagina(filas, params):
     return Paginator(filas, FILAS_POR_PAGINA).get_page(params.get("pagina", 1))
 
 
+def _a_vista(filas, unidad):
+    """Convierte los valores (guardados en t, t/ha y USD/t) a la unidad elegida."""
+    etiquetas = unidades.etiquetas(unidad)
+    for fila in filas:
+        fila["valor_base"] = fila["valor"]
+        magnitud = fila.get("magnitud")
+        if magnitud == "masa":
+            fila["valor"] = unidades.masa_a_vista(fila["valor"], unidad)
+            fila["unidad"] = etiquetas["rinde"]
+        elif magnitud == "por_masa":
+            valor = unidades.por_masa_a_vista(fila["valor"], unidad)
+            fila["valor"] = round(valor, 6) if valor is not None else None
+            fila["unidad"] = etiquetas["precio"]
+    return filas
+
+
+def valor_desde_vista(fila, valor, unidad):
+    """Inverso de ``_a_vista`` para un valor cargado en el formulario."""
+    if fila.get("magnitud") == "masa":
+        return round(unidades.masa_desde_vista(valor, unidad), 6)
+    if fila.get("magnitud") == "por_masa":
+        return round(unidades.por_masa_desde_vista(valor, unidad), 6)
+    return valor
+
+
 def _contexto(params, seccion, filtros, pagina, filas, *, editable=False):
     query = params.copy()
     query.clear()
@@ -70,7 +96,7 @@ def _contexto(params, seccion, filtros, pagina, filas, *, editable=False):
     }
 
 
-def parametros_vigentes(usuario, params, *, editable):
+def parametros_vigentes(usuario, params, *, editable, unidad=unidades.TONELADAS):
     seccion = _seccion(params)
     cultivos = Cultivo.objects.exclude(BARBECHO).order_by("nombre", "codigo")
     if seccion != "rendimientos":
@@ -93,7 +119,7 @@ def parametros_vigentes(usuario, params, *, editable):
         filas = [{
             "id": f"{cultivo.pk}_{suelo.pk}", "cultivo_id": cultivo.pk, "suelo_id": suelo.pk,
             "cultivo": cultivo.nombre, "suelo": str(suelo), "unidad": "t/ha",
-            "valor": valores.get((cultivo.pk, suelo.pk)),
+            "valor": valores.get((cultivo.pk, suelo.pk)), "magnitud": "masa",
         } for cultivo, suelo in pares]
     else:
         campanias = [(str(c.pk), _campania_nombre(c.codigo, c.fecha_inicio)) for c in Campania.objects.all()]
@@ -127,11 +153,12 @@ def parametros_vigentes(usuario, params, *, editable):
             "lote": costo.lote.codigo if costo.lote else "—",
             "unidad": "Proporción" if costo.tipo_costo.es_porcentual else costo.tipo_costo.unidad,
             "pendiente": not costo.configurado,
+            "magnitud": "por_masa" if costo.tipo_costo.codigo in unidades.COSTOS_POR_MASA else "",
         } for costo in pagina]
-    return _contexto(params, seccion, filtros, pagina, filas, editable=editable)
+    return _contexto(params, seccion, filtros, pagina, _a_vista(filas, unidad), editable=editable)
 
 
-def parametros_guardados(snapshot, params):
+def parametros_guardados(snapshot, params, unidad=unidades.TONELADAS):
     data = restaurar_entradas(snapshot)
     etiquetas = snapshot.get("etiquetas", {})
     nombres = {c["codigo"]: c["nombre"] or c["codigo"] for c in etiquetas.get("cultivos", [])}
@@ -153,7 +180,7 @@ def parametros_guardados(snapshot, params):
         for cultivo, suelo in product(cultivos, _seleccion(filtros[1])):
             filas.append({
                 "cultivo": nombres.get(cultivo, cultivo), "suelo": suelos.get(suelo, suelo),
-                "unidad": "t/ha", "valor": valores.get((suelo, cultivo), 0),
+                "unidad": "t/ha", "valor": valores.get((suelo, cultivo), 0), "magnitud": "masa",
             })
     else:
         filtro_campania = _referencias(params, "campania", "Campaña", (
@@ -189,7 +216,7 @@ def parametros_guardados(snapshot, params):
                 filas.append(_fila_costo(codigo, nombres.get(cultivo, cultivo), valores.get(clave, 0),
                                          campanias.get(campania, campania), lote or "—"))
     pagina = _pagina(filas, params)
-    return _contexto(params, seccion, filtros, pagina, pagina.object_list)
+    return _contexto(params, seccion, filtros, pagina, _a_vista(list(pagina.object_list), unidad))
 
 
 def _seleccion(filtro):
@@ -205,4 +232,5 @@ def _fila_costo(codigo, cultivo, valor, campania="Global", lote="—"):
     else:
         unidad = "USD/ha"
     return {"cultivo": cultivo, "concepto": _tipo_nombre(codigo), "valor": valor,
-            "campania": campania, "lote": lote, "unidad": unidad}
+            "campania": campania, "lote": lote, "unidad": unidad,
+            "magnitud": "por_masa" if codigo in unidades.COSTOS_POR_MASA else ""}

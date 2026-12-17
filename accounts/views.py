@@ -7,6 +7,9 @@ from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_http_methods, require_POST
 
 
+REMEMBER_ME_SECONDS = 30 * 24 * 60 * 60
+
+
 @sensitive_post_parameters("password")
 @require_http_methods(["GET", "POST"])
 def login_view(request):
@@ -25,6 +28,9 @@ def login_view(request):
             user = authenticate(request, email=correo, password=clave)
         if user is not None:
             login(request, user)
+            # Sin marcar, rige la configuración global: se cierra con el navegador.
+            if request.POST.get("remember"):
+                request.session.set_expiry(REMEMBER_ME_SECONDS)
             return redirect("home")
         else:
             messages.error(request, "Usuario o contraseña incorrectos.")

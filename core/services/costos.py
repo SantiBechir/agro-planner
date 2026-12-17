@@ -10,6 +10,7 @@ from django.core.paginator import Paginator
 from django.db import transaction
 from django.db.models import Exists, OuterRef, Q
 
+from core import unidades
 from core.models import Campania, ConfiguracionCultivoUsuario, Costo, Cultivo, Lote, TipoCosto, TipoSuelo
 from core.services.authorization import require_authenticated, require_editor
 from core.services.arrendamientos import completar_arrendamientos
@@ -114,6 +115,33 @@ class ActualizacionCostos:
     modificados: int
     pendientes: int = 0
     cultivo_habilitado: Cultivo | None = None
+
+
+def codigos_tipo_costo(costo_ids):
+    """Pares (id de costo como texto, código de su tipo) para los ids dados."""
+    return [
+        (str(pk), codigo)
+        for pk, codigo in Costo.objects.filter(pk__in=costo_ids).values_list("pk", "tipo_costo__codigo")
+    ]
+
+
+def costos_desde_vista(valores, unidad):
+    """Los precios por masa se cargan en la unidad elegida y se guardan en USD/t."""
+    if unidades.factor(unidad) == 1 or not valores:
+        return valores
+    codigos = dict(codigos_tipo_costo([pk for pk in valores if pk.isdigit()]))
+    convertidos = {}
+    for pk, valor in valores.items():
+        codigo = codigos.get(pk)
+        if codigo in unidades.COSTOS_POR_MASA and valor:
+            try:
+                numero = float(valor)
+            except ValueError:
+                pass
+            else:
+                valor = repr(round(unidades.costo_desde_vista(codigo, numero, unidad), 6))
+        convertidos[pk] = valor
+    return convertidos
 
 
 def actualizar_costos(actor, valores, *, cultivo_id=None, habilitar=False):

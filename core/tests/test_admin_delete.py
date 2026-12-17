@@ -17,7 +17,7 @@ class AdminDeleteTest(ServiceTestCase):
         cls.editor.is_staff = True
         cls.editor.save(update_fields=["is_staff"])
         cls.editor.user_permissions.add(*Permission.objects.filter(
-            content_type__app_label="core", codename__in=("delete_lote", "delete_cultivo")
+            content_type__app_label="core", codename__in=("delete_lote", "delete_cultivo", "change_cultivo")
         ))
 
     def setUp(self):
@@ -39,8 +39,45 @@ class AdminDeleteTest(ServiceTestCase):
 
     def test_seeded_crop_is_blocked_even_by_direct_post(self):
         response = self.client.post(self.delete_url(self.cultivo), {"post": "yes"})
-        self.assertContains(response, "solo se pueden eliminar cultivos agregados por usuarios")
+        self.assertContains(response, "no tiene creador registrado ni origen de usuario verificado")
         self.assertTrue(Cultivo.objects.filter(pk=self.cultivo.pk).exists())
+
+    def test_superuser_can_verify_and_delete_crop_without_creator(self):
+        change_url = reverse("admin:core_cultivo_change", args=[self.cultivo.pk])
+        response = self.client.post(change_url, {
+            "codigo": self.cultivo.codigo, "nombre": self.cultivo.nombre,
+            "tipo": self.cultivo.tipo, "duracion_dias": self.cultivo.duracion_dias,
+            "siembra_inicio": self.cultivo.siembra_inicio, "siembra_fin": self.cultivo.siembra_fin,
+            "origen_usuario_verificado": "on", "_save": "Guardar",
+        })
+        self.assertEqual(response.status_code, 302)
+        self.cultivo.refresh_from_db()
+        self.assertTrue(self.cultivo.origen_usuario_verificado)
+        self.assertIsNone(self.cultivo.creado_por_id)
+        response = self.client.post(self.delete_url(self.cultivo), {"post": "yes"})
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(Cultivo.objects.filter(pk=self.cultivo.pk).exists())
+
+    def test_verified_crop_still_protected_when_in_plan(self):
+        self.cultivo.origen_usuario_verificado = True
+        self.cultivo.save(update_fields=["origen_usuario_verificado"])
+        Planificacion.objects.create(nombre="Guardada", usuario=self.editor,
+                                     escenario={"cultivos": [self.cultivo.pk]})
+        response = self.client.post(self.delete_url(self.cultivo), {"post": "yes"})
+        self.assertContains(response, "está incluido en una planificación guardada")
+        self.assertTrue(Cultivo.objects.filter(pk=self.cultivo.pk).exists())
+
+    def test_staff_cannot_verify_crop_origin(self):
+        self.client.force_login(self.editor)
+        response = self.client.post(reverse("admin:core_cultivo_change", args=[self.cultivo.pk]), {
+            "codigo": self.cultivo.codigo, "nombre": self.cultivo.nombre,
+            "tipo": self.cultivo.tipo, "duracion_dias": self.cultivo.duracion_dias,
+            "siembra_inicio": self.cultivo.siembra_inicio, "siembra_fin": self.cultivo.siembra_fin,
+            "origen_usuario_verificado": "on", "_save": "Guardar",
+        })
+        self.assertEqual(response.status_code, 403)
+        self.cultivo.refresh_from_db()
+        self.assertFalse(self.cultivo.origen_usuario_verificado)
 
     def test_saved_scenario_and_snapshot_block_unassigned_items(self):
         Planificacion.objects.create(
@@ -79,7 +116,7 @@ class AdminDeleteTest(ServiceTestCase):
         url = reverse("admin:core_cultivo_changelist")
         data = {"action": "delete_selected", "_selected_action": [self.custom.pk, self.cultivo.pk], "post": "yes"}
         response = self.client.post(url, data)
-        self.assertContains(response, "solo se pueden eliminar cultivos agregados por usuarios")
+        self.assertContains(response, "no tiene creador registrado ni origen de usuario verificado")
         self.assertTrue(Cultivo.objects.filter(pk=self.custom.pk).exists())
         self.assertTrue(Cultivo.objects.filter(pk=self.cultivo.pk).exists())
 

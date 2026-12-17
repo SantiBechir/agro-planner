@@ -1,0 +1,131 @@
+{% load unidades %}
+{% with r=reporte.resumen %}
+<!-- Indicadores principales -->
+<section aria-labelledby="titulo-resumen" class="space-y-3">
+  <h2 id="titulo-resumen" class="text-lg font-extrabold text-[#2f5e31]">Resumen económico y productivo</h2>
+  <div class="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6 reporte-kpis">
+    <div class="rounded-xl border border-slate-200 bg-white p-4"><p class="text-[10px] font-bold uppercase tracking-wider text-slate-500">Ingresos</p><p class="mt-1 text-xl font-extrabold text-[#2f5e31]">{{ r.ingreso|floatformat:"0g" }} <span class="text-xs font-bold">USD</span></p></div>
+    <div class="rounded-xl border border-slate-200 bg-white p-4"><p class="text-[10px] font-bold uppercase tracking-wider text-slate-500">Egresos operativos</p><p class="mt-1 text-xl font-extrabold text-slate-700">{{ r.egreso_total|floatformat:"0g" }} <span class="text-xs font-bold">USD</span></p></div>
+    <div class="rounded-xl border border-slate-200 bg-white p-4"><p class="text-[10px] font-bold uppercase tracking-wider text-slate-500">Margen</p><p class="mt-1 text-xl font-extrabold {% if r.margen < 0 %}text-red-700{% else %}text-[#2f5e31]{% endif %}">{{ r.margen|floatformat:"0g" }} <span class="text-xs font-bold">USD</span></p></div>
+    <div class="rounded-xl border border-slate-200 bg-white p-4"><p class="text-[10px] font-bold uppercase tracking-wider text-slate-500">Rentabilidad</p><p class="mt-1 text-xl font-extrabold text-[#2f5e31]">{% if r.rentabilidad is not None %}{{ r.rentabilidad|porcentaje|floatformat:1 }} %{% else %}—{% endif %}</p><p class="text-[10px] text-slate-500">Margen / inversión</p></div>
+    <div class="rounded-xl border border-slate-200 bg-white p-4"><p class="text-[10px] font-bold uppercase tracking-wider text-slate-500">Producción total</p><p class="mt-1 text-xl font-extrabold text-[#2f5e31]">{{ r.produccion|masa:unidad.codigo|floatformat:"0g" }} <span class="text-xs font-bold">{{ unidad.masa }}</span></p><p class="text-[10px] text-slate-500">{{ r.ha_sembradas|floatformat:"0g" }} ha sembradas (acumuladas)</p></div>
+    <div class="rounded-xl border border-slate-200 bg-white p-4"><p class="text-[10px] font-bold uppercase tracking-wider text-slate-500">Intensidad de uso (ILU)</p><p class="mt-1 text-xl font-extrabold text-[#2f5e31]">{{ r.ilu|floatformat:"0g" }} <span class="text-xs font-bold">días</span></p><p class="text-[10px] text-slate-500">{{ r.superficie|floatformat:"0g" }} ha · {{ r.campanias }} campaña{{ r.campanias|pluralize }}</p></div>
+  </div>
+</section>
+
+<!-- Ingresos y egresos -->
+<section aria-labelledby="titulo-ingresos-egresos" class="rounded-2xl border border-slate-200 bg-white p-5">
+  <h2 id="titulo-ingresos-egresos" class="text-lg font-extrabold text-[#2f5e31]">Ingresos y egresos de la planificación</h2>
+  <div class="mt-4 grid grid-cols-1 gap-6 lg:grid-cols-2 reporte-ingresos">
+    <table class="min-w-full text-sm">
+      <thead class="bg-emerald-50/80 text-[10px] uppercase text-slate-500"><tr><th class="px-3 py-2 text-left">Concepto</th><th class="px-3 py-2 text-right">USD</th><th class="px-3 py-2 text-right">% egresos</th></tr></thead>
+      <tbody class="divide-y divide-slate-100">
+        <tr class="font-bold"><td class="px-3 py-2 text-[#2f5e31]">Ingresos por ventas</td><td class="px-3 py-2 text-right text-[#2f5e31]">{{ r.ingreso|floatformat:"0g" }}</td><td></td></tr>
+        {% for item in reporte.composicion_egresos %}
+        <tr><td class="px-3 py-2 text-slate-600"><span class="mr-2 inline-block h-2 w-2 rounded-full align-middle" style="background-color: {{ item.color }}"></span>{{ item.concepto }}</td><td class="px-3 py-2 text-right text-slate-700">−{{ item.valor|floatformat:"0g" }}</td><td class="px-3 py-2 text-right text-slate-500">{{ item.porcentaje|floatformat:1 }} %</td></tr>
+        {% endfor %}
+        <tr class="font-bold"><td class="px-3 py-2 text-slate-700">Total egresos operativos</td><td class="px-3 py-2 text-right text-slate-700">−{{ r.egreso_total|floatformat:"0g" }}</td><td class="px-3 py-2 text-right text-slate-500">100 %</td></tr>
+        <tr class="border-t-2 border-slate-300 font-extrabold"><td class="px-3 py-2 text-[#2f5e31]">Margen</td><td class="px-3 py-2 text-right {% if r.margen < 0 %}text-red-700{% else %}text-[#2f5e31]{% endif %}">{{ r.margen|floatformat:"0g" }}</td><td></td></tr>
+      </tbody>
+    </table>
+    <div>
+      <p class="text-xs font-bold uppercase tracking-wider text-slate-500">Composición de los egresos</p>
+      <div class="mt-3 flex h-5 w-full overflow-hidden rounded-full bg-slate-100 print-color">
+        {% for item in reporte.composicion_egresos %}{% if item.porcentaje %}<div title="{{ item.concepto }}: {{ item.porcentaje|floatformat:1 }} %" style="width: {{ item.porcentaje|stringformat:'.4f' }}%; background-color: {{ item.color }}"></div>{% endif %}{% endfor %}
+      </div>
+      <dl class="mt-4 grid grid-cols-2 gap-3 text-sm">
+        <div class="rounded-lg bg-slate-50 p-3"><dt class="text-[10px] font-bold uppercase text-slate-500">Inversión</dt><dd class="font-extrabold text-slate-700">{{ r.inversion|floatformat:"0g" }} USD</dd><dd class="text-[10px] text-slate-500">Costo de cultivo + arrendamiento</dd></div>
+        <div class="rounded-lg bg-slate-50 p-3"><dt class="text-[10px] font-bold uppercase text-slate-500">Poscosecha</dt><dd class="font-extrabold text-slate-700">{{ r.poscosecha|floatformat:"0g" }} USD</dd><dd class="text-[10px] text-slate-500">Comercialización + acondicionamiento + flete</dd></div>
+        <div class="rounded-lg bg-slate-50 p-3"><dt class="text-[10px] font-bold uppercase text-slate-500">Rotación de la inversión</dt><dd class="font-extrabold text-slate-700">{% if r.rotacion_inversion is not None %}{{ r.rotacion_inversion|floatformat:2 }}{% else %}—{% endif %}</dd><dd class="text-[10px] text-slate-500">Ingresos / inversión</dd></div>
+        <div class="rounded-lg bg-slate-50 p-3"><dt class="text-[10px] font-bold uppercase text-slate-500">Productividad</dt><dd class="font-extrabold text-slate-700">{% if r.productividad is not None %}{{ r.productividad|floatformat:2 }}{% else %}—{% endif %}</dd><dd class="text-[10px] text-slate-500">Ingresos / egresos operativos</dd></div>
+      </dl>
+    </div>
+  </div>
+</section>
+
+<!-- Indicadores por campaña -->
+<section aria-labelledby="titulo-indicadores" class="rounded-2xl border border-slate-200 bg-white p-5">
+  <h2 id="titulo-indicadores" class="text-lg font-extrabold text-[#2f5e31]">Indicadores económicos por campaña</h2>
+  <div class="mt-3 overflow-x-auto">
+    <table class="min-w-full text-sm">
+      <thead class="bg-emerald-50/80 text-[10px] uppercase text-slate-500"><tr><th class="px-3 py-2 text-left">Campaña</th><th class="px-3 py-2 text-right">Ingresos (USD)</th><th class="px-3 py-2 text-right">Egresos operativos (USD)</th><th class="px-3 py-2 text-right">Inversión (USD)</th><th class="px-3 py-2 text-right">Margen (USD)</th><th class="px-3 py-2 text-right">Rentabilidad</th><th class="px-3 py-2 text-right">Rotación inversión</th><th class="px-3 py-2 text-right">Productividad</th></tr></thead>
+      <tbody class="divide-y divide-slate-100">
+        {% for fila in reporte.indicadores_campania %}
+        <tr><td class="px-3 py-2 font-bold text-slate-700">{{ fila.campania }}</td><td class="px-3 py-2 text-right">{{ fila.ingreso|floatformat:"0g" }}</td><td class="px-3 py-2 text-right">{{ fila.egresos|floatformat:"0g" }}</td><td class="px-3 py-2 text-right">{{ fila.inversion|floatformat:"0g" }}</td><td class="px-3 py-2 text-right font-bold {% if fila.margen < 0 %}text-red-700{% else %}text-[#2f5e31]{% endif %}">{{ fila.margen|floatformat:"0g" }}</td><td class="px-3 py-2 text-right">{% if fila.rentabilidad is not None %}{{ fila.rentabilidad|porcentaje|floatformat:1 }} %{% else %}—{% endif %}</td><td class="px-3 py-2 text-right">{% if fila.rotacion_inversion is not None %}{{ fila.rotacion_inversion|floatformat:2 }}{% else %}—{% endif %}</td><td class="px-3 py-2 text-right">{% if fila.productividad is not None %}{{ fila.productividad|floatformat:2 }}{% else %}—{% endif %}</td></tr>
+        {% endfor %}
+        {% with t=reporte.indicadores_total %}
+        <tr class="border-t-2 border-slate-300 font-extrabold"><td class="px-3 py-2 text-[#2f5e31]">Total</td><td class="px-3 py-2 text-right">{{ t.ingreso|floatformat:"0g" }}</td><td class="px-3 py-2 text-right">{{ t.egresos|floatformat:"0g" }}</td><td class="px-3 py-2 text-right">{{ t.inversion|floatformat:"0g" }}</td><td class="px-3 py-2 text-right {% if t.margen < 0 %}text-red-700{% else %}text-[#2f5e31]{% endif %}">{{ t.margen|floatformat:"0g" }}</td><td class="px-3 py-2 text-right">{% if t.rentabilidad is not None %}{{ t.rentabilidad|porcentaje|floatformat:1 }} %{% else %}—{% endif %}</td><td class="px-3 py-2 text-right">{% if t.rotacion_inversion is not None %}{{ t.rotacion_inversion|floatformat:2 }}{% else %}—{% endif %}</td><td class="px-3 py-2 text-right">{% if t.productividad is not None %}{{ t.productividad|floatformat:2 }}{% else %}—{% endif %}</td></tr>
+        {% endwith %}
+      </tbody>
+    </table>
+  </div>
+  <p class="mt-3 text-[11px] text-slate-500">Inversión = costo de cultivo (siembra) + arrendamiento. Rentabilidad = margen / inversión. Rotación de la inversión = ingresos / inversión. Productividad = ingresos / egresos operativos.</p>
+</section>
+
+<!-- Ingresos y egresos por cultivo y campaña -->
+<section aria-labelledby="titulo-cultivos" class="rounded-2xl border border-slate-200 bg-white p-5">
+  <h2 id="titulo-cultivos" class="text-lg font-extrabold text-[#2f5e31]">Ingresos y egresos por cultivo y campaña</h2>
+  <div class="mt-3 overflow-x-auto">
+    <table class="min-w-full text-sm">
+      <thead class="bg-emerald-50/80 text-[10px] uppercase text-slate-500"><tr><th class="px-3 py-2 text-left">Campaña</th><th class="px-3 py-2 text-left">Cultivo</th><th class="px-3 py-2 text-right">Ha</th><th class="px-3 py-2 text-right">Producción ({{ unidad.masa }})</th><th class="px-3 py-2 text-right">Ingresos</th><th class="px-3 py-2 text-right">Cultivo</th><th class="px-3 py-2 text-right">Cosecha</th><th class="px-3 py-2 text-right">Arrend.</th><th class="px-3 py-2 text-right">Poscosecha</th><th class="px-3 py-2 text-right">Egresos</th><th class="px-3 py-2 text-right">Margen</th></tr></thead>
+      <tbody class="divide-y divide-slate-100">
+        {% for fila in reporte.cultivos %}
+        <tr><td class="whitespace-nowrap px-3 py-2 text-slate-600">{{ fila.campania }}</td><td class="px-3 py-2 font-bold text-slate-700">{{ fila.cultivo }}</td><td class="px-3 py-2 text-right">{{ fila.ha|floatformat:"0g" }}</td><td class="px-3 py-2 text-right">{{ fila.produccion|masa:unidad.codigo|floatformat:"0g" }}</td><td class="px-3 py-2 text-right">{{ fila.ingreso|floatformat:"0g" }}</td><td class="px-3 py-2 text-right text-slate-600">{{ fila.egresos.siembra|floatformat:"0g" }}</td><td class="px-3 py-2 text-right text-slate-600">{{ fila.egresos.cosecha|floatformat:"0g" }}</td><td class="px-3 py-2 text-right text-slate-600">{{ fila.egresos.arrendamiento|floatformat:"0g" }}</td><td class="px-3 py-2 text-right text-slate-600">{{ fila.poscosecha|floatformat:"0g" }}</td><td class="px-3 py-2 text-right">{{ fila.egreso_total|floatformat:"0g" }}</td><td class="px-3 py-2 text-right font-bold {% if fila.margen < 0 %}text-red-700{% else %}text-[#2f5e31]{% endif %}">{{ fila.margen|floatformat:"0g" }}</td></tr>
+        {% empty %}
+        <tr><td colspan="11" class="px-3 py-6 text-center text-slate-500">La planificación no asignó cultivos (solo barbecho).</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <p class="mt-3 text-[11px] text-slate-500">Importes totales en USD. Poscosecha = comercialización + acondicionamiento + flete.</p>
+</section>
+
+<!-- Margen bruto por hectárea -->
+<section aria-labelledby="titulo-margen-ha" class="rounded-2xl border border-slate-200 bg-white p-5">
+  <h2 id="titulo-margen-ha" class="text-lg font-extrabold text-[#2f5e31]">Margen bruto por hectárea (resultado de la planificación)</h2>
+  <p class="mt-1 text-xs text-slate-500">El rinde surge de la producción asignada por el modelo sobre las hectáreas sembradas; ya incluye suelo, ambiente y efecto de rotación.</p>
+  <div class="mt-3 overflow-x-auto">
+    <table class="min-w-full text-sm">
+      <thead class="bg-emerald-50/80 text-[10px] uppercase text-slate-500"><tr><th class="px-3 py-2 text-left">Campaña</th><th class="px-3 py-2 text-left">Cultivo</th><th class="px-3 py-2 text-right">Precio ({{ unidad.precio }})</th><th class="px-3 py-2 text-right">Rinde ({{ unidad.rinde }})</th><th class="px-3 py-2 text-right">Ingreso bruto</th><th class="px-3 py-2 text-right">Cultivo</th><th class="px-3 py-2 text-right">Cosecha</th><th class="px-3 py-2 text-right">Comerc.</th><th class="px-3 py-2 text-right">Acond.</th><th class="px-3 py-2 text-right">Flete</th><th class="px-3 py-2 text-right">Margen bruto</th><th class="px-3 py-2 text-right">Arrend.</th><th class="px-3 py-2 text-right">Margen c/arrend.</th><th class="px-3 py-2 text-right">RI ({{ unidad.rinde }})</th></tr></thead>
+      <tbody class="divide-y divide-slate-100">
+        {% for fila in reporte.cultivos %}
+        <tr><td class="whitespace-nowrap px-3 py-2 text-slate-600">{{ fila.campania }}</td><td class="px-3 py-2 font-bold text-slate-700">{{ fila.cultivo }}</td><td class="px-3 py-2 text-right">{{ fila.precio|por_masa:unidad.codigo|floatformat:unidad.formato_precio }}</td><td class="px-3 py-2 text-right">{{ fila.rinde|masa:unidad.codigo|floatformat:unidad.formato_masa }}</td><td class="px-3 py-2 text-right">{{ fila.ingreso_ha|floatformat:"0g" }}</td><td class="px-3 py-2 text-right text-slate-600">{{ fila.egresos_ha.siembra|floatformat:"0g" }}</td><td class="px-3 py-2 text-right text-slate-600">{{ fila.egresos_ha.cosecha|floatformat:"0g" }}</td><td class="px-3 py-2 text-right text-slate-600">{{ fila.egresos_ha.comercializacion|floatformat:"0g" }}</td><td class="px-3 py-2 text-right text-slate-600">{{ fila.egresos_ha.acondicionamiento|floatformat:"0g" }}</td><td class="px-3 py-2 text-right text-slate-600">{{ fila.egresos_ha.flete|floatformat:"0g" }}</td><td class="px-3 py-2 text-right font-bold {% if fila.margen_bruto_ha < 0 %}text-red-700{% else %}text-[#2f5e31]{% endif %}">{{ fila.margen_bruto_ha|floatformat:"0g" }}</td><td class="px-3 py-2 text-right text-slate-600">{{ fila.egresos_ha.arrendamiento|floatformat:"0g" }}</td><td class="px-3 py-2 text-right font-bold {% if fila.margen_con_arrendamiento_ha < 0 %}text-red-700{% else %}text-[#2f5e31]{% endif %}">{{ fila.margen_con_arrendamiento_ha|floatformat:"0g" }}</td><td class="px-3 py-2 text-right">{% if fila.rendimiento_indiferencia is not None %}{{ fila.rendimiento_indiferencia|masa:unidad.codigo|floatformat:unidad.formato_masa }}{% else %}—{% endif %}</td></tr>
+        {% empty %}
+        <tr><td colspan="14" class="px-3 py-6 text-center text-slate-500">Sin cultivos asignados.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <p class="mt-3 text-[11px] text-slate-500">Importes en USD/ha. RI = rendimiento de indiferencia sin arrendamiento: (costo de cultivo + cosecha) / (precio neto de comercialización − acondicionamiento − flete).</p>
+</section>
+
+<div class="grid grid-cols-1 gap-6 lg:grid-cols-2">
+  <!-- Producción por cultivo -->
+  <section aria-labelledby="titulo-produccion" class="rounded-2xl border border-slate-200 bg-white p-5">
+    <h2 id="titulo-produccion" class="text-lg font-extrabold text-[#2f5e31]">Producción por cultivo</h2>
+    <table class="mt-3 min-w-full text-sm">
+      <thead class="bg-emerald-50/80 text-[10px] uppercase text-slate-500"><tr><th class="px-3 py-2 text-left">Cultivo</th><th class="px-3 py-2 text-right">Ha sembradas</th><th class="px-3 py-2 text-right">Producción ({{ unidad.masa }})</th><th class="px-3 py-2 text-right">Rinde medio ({{ unidad.rinde }})</th></tr></thead>
+      <tbody class="divide-y divide-slate-100">
+        {% for fila in reporte.produccion_cultivo %}
+        <tr><td class="px-3 py-2 font-bold text-slate-700">{{ fila.cultivo }}</td><td class="px-3 py-2 text-right">{{ fila.ha|floatformat:"0g" }}</td><td class="px-3 py-2 text-right">{{ fila.produccion|masa:unidad.codigo|floatformat:"0g" }}</td><td class="px-3 py-2 text-right">{{ fila.rinde|masa:unidad.codigo|floatformat:unidad.formato_masa }}</td></tr>
+        {% empty %}<tr><td colspan="4" class="px-3 py-6 text-center text-slate-500">Sin producción.</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </section>
+
+  <!-- Resultado por lote -->
+  <section aria-labelledby="titulo-lotes" class="rounded-2xl border border-slate-200 bg-white p-5">
+    <h2 id="titulo-lotes" class="text-lg font-extrabold text-[#2f5e31]">Resultado por lote</h2>
+    <div class="overflow-x-auto">
+      <table class="mt-3 min-w-full text-sm">
+        <thead class="bg-emerald-50/80 text-[10px] uppercase text-slate-500"><tr><th class="px-3 py-2 text-left">Lote</th><th class="px-3 py-2 text-left">Secuencia</th><th class="px-3 py-2 text-right">Producción ({{ unidad.masa }})</th><th class="px-3 py-2 text-right">Margen (USD)</th><th class="px-3 py-2 text-right">USD/ha</th></tr></thead>
+        <tbody class="divide-y divide-slate-100">
+          {% for fila in reporte.lotes %}
+          <tr><td class="px-3 py-2 font-bold text-slate-700">{{ fila.lote }}<span class="block text-[10px] font-semibold text-slate-500">{{ fila.superficie|floatformat:"0g" }} ha</span></td><td class="px-3 py-2 text-xs text-slate-600">{{ fila.cultivos }}</td><td class="px-3 py-2 text-right">{{ fila.produccion|masa:unidad.codigo|floatformat:"0g" }}</td><td class="px-3 py-2 text-right font-bold {% if fila.margen < 0 %}text-red-700{% else %}text-[#2f5e31]{% endif %}">{{ fila.margen|floatformat:"0g" }}</td><td class="px-3 py-2 text-right">{{ fila.margen_ha|floatformat:"0g" }}</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+</div>
+{% endwith %}

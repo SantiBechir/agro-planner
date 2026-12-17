@@ -1,5 +1,6 @@
 import json
 
+from core import unidades
 from core.services.costos import COMPONENTES_SIEMBRA
 
 TRADUCCIONES_TIPO_COSTO = {
@@ -187,7 +188,8 @@ def preparar_tablas(indicator_data):
     return {"margenes": margenes, "indiferencias": indiferencias, "indiferencias_agrupadas": indiferencias_agrupadas}
 
 
-def preparar_graficos_margen(margin_indicator_rows, *, mb_selected_campanias, mb_selected_suelos, mb_selected_cultivos, mb_cultivo_mode):
+def preparar_graficos_margen(margin_indicator_rows, *, mb_selected_campanias, mb_selected_suelos, mb_selected_cultivos, mb_cultivo_mode, unidad=unidades.TONELADAS):
+    etiquetas = unidades.etiquetas(unidad)
     mb_rows = list(margin_indicator_rows)
     if mb_selected_campanias:
         mb_rows = [
@@ -217,8 +219,8 @@ def preparar_graficos_margen(margin_indicator_rows, *, mb_selected_campanias, mb
         "costo_arrendamiento": mb_cost_colors[5],
     }
     conceptos_margen = [
-        ("Precio cosecha (USD/t)", "precio_cosecha"),
-        ("Rinde esperado (t/ha)", "rendimiento"),
+        (f"Precio cosecha ({etiquetas['precio']})", "precio_cosecha"),
+        (f"Rinde esperado ({etiquetas['rinde']})", "rendimiento"),
         ("Ingreso bruto (USD/ha)", "ingreso_bruto"),
         ("Costo de cultivo (USD/ha)", "costo_cultivo"),
         ("Costo de cosecha (USD/ha)", "costo_cosecha"),
@@ -229,8 +231,18 @@ def preparar_graficos_margen(margin_indicator_rows, *, mb_selected_campanias, mb
         ("Margen bruto (USD/ha)", "margen_bruto"),
         ("Costo arrendamiento (USD/ha)", "costo_arrendamiento"),
         ("Margen c/arrendamiento (USD/ha)", "margen_con_arrendamiento"),
-        ("RI (t/ha)", "rendimiento_indiferencia"),
+        (f"RI ({etiquetas['rinde']})", "rendimiento_indiferencia"),
     ]
+    conversiones = {
+        "precio_cosecha": lambda valor: unidades.por_masa_a_vista(valor, unidad),
+        "rendimiento": lambda valor: unidades.masa_a_vista(valor, unidad),
+        "rendimiento_indiferencia": lambda valor: unidades.masa_a_vista(valor, unidad),
+    }
+
+    def valor_nivel(grupo, nivel, campo):
+        valor = grupo["niveles"].get(nivel, {}).get(campo)
+        convertir = conversiones.get(campo)
+        return convertir(valor) if convertir and valor is not None else valor
     mb_grupos = {}
     for row in mb_rows:
         clave = (row["cultivo_id"], row["campania_id"], row["suelo_id"])
@@ -276,13 +288,18 @@ def preparar_graficos_margen(margin_indicator_rows, *, mb_selected_campanias, mb
                 {
                     "label": label,
                     "color": mb_cost_color_by_field.get(campo),
+                    "decimales": (
+                        etiquetas["formato_precio"] if campo == "precio_cosecha"
+                        else etiquetas["formato_masa"] if campo in conversiones
+                        else "2g"
+                    ),
                     "row_color": (
                         f"{mb_cost_color_by_field[campo]}18"
                         if campo in mb_cost_color_by_field else ""
                     ),
-                    "alto": grupo["niveles"].get("A", {}).get(campo),
-                    "medio": grupo["niveles"].get("M", {}).get(campo),
-                    "bajo": grupo["niveles"].get("B", {}).get(campo),
+                    "alto": valor_nivel(grupo, "A", campo),
+                    "medio": valor_nivel(grupo, "M", campo),
+                    "bajo": valor_nivel(grupo, "B", campo),
                 }
                 for label, campo in conceptos_margen
             ],
@@ -291,7 +308,9 @@ def preparar_graficos_margen(margin_indicator_rows, *, mb_selected_campanias, mb
     return mb_cost_charts
 
 
-def preparar_grafico_indiferencia(indicator_data, *, ri_selected_campanias, ri_selected_cultivos, ri_cultivo_mode):
+def preparar_grafico_indiferencia(indicator_data, *, ri_selected_campanias, ri_selected_cultivos, ri_cultivo_mode, unidad=unidades.TONELADAS):
+    factor = unidades.factor(unidad)
+    decimales = unidades.etiquetas(unidad)["decimales_masa"]
     ri_chart_rows = [
         row
         for row in indicator_data["break_even"]
@@ -334,7 +353,7 @@ def preparar_grafico_indiferencia(indicator_data, *, ri_selected_campanias, ri_s
                 "values": {},
             },
         )["values"][row["cultivo"]] = round(
-            row["rendimiento_indiferencia"] * 1000, 0
+            row["rendimiento_indiferencia"] * factor, decimales
         )
     campaign_ids = sorted({row["campania_id"] for row in ri_chart_rows})
     campaign_position = {campania_id: index for index, campania_id in enumerate(campaign_ids)}
@@ -371,5 +390,7 @@ def preparar_grafico_indiferencia(indicator_data, *, ri_selected_campanias, ri_s
         "ri_chart_campaign_count": len({row["campania_id"] for row in ri_chart_rows}),
         "ri_chart_crop_count": len({row["cultivo_id"] for row in ri_chart_rows}),
         "ri_maximo": ri_maximo,
-        "ri_maximo_kg": round(ri_maximo["rendimiento_indiferencia"] * 1000) if ri_maximo else None,
+        "ri_maximo_valor": (
+            round(ri_maximo["rendimiento_indiferencia"] * factor, decimales) if ri_maximo else None
+        ),
     }
