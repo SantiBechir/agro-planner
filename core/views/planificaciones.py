@@ -12,7 +12,8 @@ from django.urls import reverse
 from django.views.decorators.http import require_POST, require_GET, require_http_methods
 
 from core.models import Cultivo, LimiteSuperficieCultivoCampania, Planificacion, RendimientoCultivoSueloUsuario
-from core.presentation.parametros_planificacion import parametros_guardados, parametros_vigentes
+from core import unidades
+from core.presentation.parametros_planificacion import parametros_guardados, parametros_vigentes, valor_desde_vista
 from core.services.authorization import require_editor
 from core.services.costos import actualizar_costos
 from core.services.limites import limites_para_usuario
@@ -20,6 +21,7 @@ from accounts.roles import editor_required, has_editor_access
 from django.http import HttpResponse
 from django.utils.html import escape
 from core.services.planificaciones import solicitar_planificacion
+from core.services.reporte_planificacion import ReporteNoDisponible, construir_reporte
 from core.services.planificacion_escenario import opciones_planificacion
 from core.services.orden_lotes import clave_codigo_lote
 
@@ -121,7 +123,8 @@ def planificacion_configuracion(request):
 def planificacion_parametros(request):
     if request.method == "POST":
         require_editor(request.user)
-    contexto = parametros_vigentes(request.user, request.GET, editable=has_editor_access(request.user))
+    unidad = unidades.unidad_usuario(request.user)
+    contexto = parametros_vigentes(request.user, request.GET, editable=has_editor_access(request.user), unidad=unidad)
     contexto.update({"url": reverse("planificacion_parametros"), "vigente": True})
     if request.method == "POST":
         try:
@@ -130,7 +133,7 @@ def planificacion_parametros(request):
             contexto["error"] = exc.messages[0]
         else:
             contexto = {
-                **parametros_vigentes(request.user, request.GET, editable=True),
+                **parametros_vigentes(request.user, request.GET, editable=True, unidad=unidad),
                 "url": contexto["url"], "vigente": True,
                 "confirmacion": f"Valores guardados: {cantidad}." if cantidad else "No hay cambios para guardar.",
             }
@@ -155,7 +158,7 @@ def _guardar_parametros(request, contexto):
             fila["invalido"] = True
             cambios[clave] = None
         else:
-            cambios[clave] = nuevo
+            cambios[clave] = valor_desde_vista(fila, nuevo, unidades.unidad_usuario(request.user))
 
     if None in cambios.values():
         raise ValidationError("Revisá las filas marcadas. Ingresá números finitos mayores o iguales a cero.")
@@ -170,7 +173,7 @@ def _guardar_parametros(request, contexto):
     elif cambios:
         resultado = actualizar_costos(request.user, cambios)
         return resultado.modificados + sum(
-            filas[clave]["pendiente"] and filas[clave]["valor"] == valor
+            filas[clave]["pendiente"] and filas[clave]["valor_base"] == valor
             for clave, valor in cambios.items()
         )
     return len(cambios)
@@ -191,7 +194,7 @@ def planificacion_datos(request, pk):
         }
     parametros = {}
     if snapshot.get("version") == 1 and snapshot.get("parametros"):
-        parametros = parametros_guardados(snapshot, request.GET)
+        parametros = parametros_guardados(snapshot, request.GET, unidades.unidad_usuario(request.user))
         parametros["url"] = reverse("planificacion_datos", args=[pk])
         if request.headers.get("HX-Target") == "tabla-parametros":
             return render(request, "core/planificacion_parametros.html", parametros)
@@ -199,6 +202,24 @@ def planificacion_datos(request, pk):
         "planificacion": planificacion, "datos": datos,
         "tab_datos": True, **parametros,
     })
+
+
+@login_required(login_url="login")
+@require_GET
+def planificacion_reporte(request, pk):
+    """Reporte económico y productivo; con ?imprimir=1 se arma la versión para imprimir/PDF."""
+    planificacion = get_object_or_404(Planificacion, pk=pk, usuario=request.user)
+    contexto = {"planificacion": planificacion, "tab_reporte": True, "reporte": None, "error": None}
+    if planificacion.estado != Planificacion.Estado.COMPLETADO:
+        contexto["error"] = "El reporte está disponible cuando la planificación termina con éxito."
+    else:
+        try:
+            contexto["reporte"] = construir_reporte(planificacion)
+        except ReporteNoDisponible as exc:
+            contexto["error"] = str(exc)
+    if request.GET.get("imprimir") == "1":
+        return render(request, "core/planificacion_reporte_imprimir.html", contexto)
+    return render(request, "core/planificacion_reporte.html", contexto)
 
 
 @login_required(login_url="login")

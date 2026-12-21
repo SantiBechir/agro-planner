@@ -1,3 +1,4 @@
+{% load l10n %}
 <div
   class="space-y-8 max-w-7xl mx-auto"
   x-data="{
@@ -260,7 +261,7 @@
               >{{ campania.campania_mostrar }}</span
             >
             <span class="text-slate-700">
-              — {% for h in campania.cultivos %}{{ h.cultivo.nombre|upper }}{% if h.rendimiento_kg_ha is not None %} ({{ h.rendimiento_kg_ha|floatformat:0 }} kg/ha){% endif %}{% if not forloop.last %} + {% endif %}{% endfor %}
+              — {% for h in campania.cultivos %}{{ h.cultivo.nombre|upper }}{% if h.rendimiento_vista is not None %} ({{ h.rendimiento_vista|floatformat:unidad.formato_masa }} {{ unidad.rinde }}){% endif %}{% if not forloop.last %} + {% endif %}{% endfor %}
             </span>
             {% if request.user.can_edit_agricultural_data %}
             <details class="mt-2">
@@ -300,10 +301,10 @@
                   <input
                     type="number"
                     name="rendimiento_1"
-                    value="{{ campania.rendimiento_1|default_if_none:'' }}"
+                    value="{{ campania.rendimiento_1|default_if_none:''|unlocalize }}"
                     min="0"
                     step="any"
-                    placeholder="kg/ha"
+                    placeholder="{{ unidad.rinde }}"
                     class="bg-white border border-slate-200 rounded-lg px-2 py-1.5 text-xs"
                   />
                 </div>
@@ -327,10 +328,10 @@
                   <input
                     type="number"
                     name="rendimiento_2"
-                    value="{{ campania.rendimiento_2|default_if_none:'' }}"
+                    value="{{ campania.rendimiento_2|default_if_none:''|unlocalize }}"
                     min="0"
                     step="any"
-                    placeholder="kg/ha"
+                    placeholder="{{ unidad.rinde }}"
                     class="bg-white border border-slate-200 rounded-lg px-2 py-1.5 text-xs"
                   />
                 </div>
@@ -424,7 +425,7 @@
             </div>
             <div>
               <label class="block text-[10px] font-bold text-slate-400 mb-0.5"
-                >Rinde (kg/ha)</label
+                >Rinde ({{ unidad.rinde }})</label
               >
               <input
                 type="number"
@@ -460,7 +461,7 @@
             </div>
             <div>
               <label class="block text-[10px] font-bold text-slate-400 mb-0.5"
-                >Rinde (kg/ha)</label
+                >Rinde ({{ unidad.rinde }})</label
               >
               <input
                 type="number"

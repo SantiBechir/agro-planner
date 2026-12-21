@@ -1,0 +1,16 @@
+<form hx-post="{% url 'preferencia_unidad' %}" hx-swap="none"
+      x-data="{ u: '{{ unidad.codigo }}' }" @unidad-cambiada.window="u = $event.detail.value"
+      class="flex items-center gap-2" aria-label="Unidad de masa">
+  {% csrf_token %}
+  {% if not compacto %}<span class="text-[10px] font-bold uppercase tracking-wider text-emerald-200">Unidad</span>{% endif %}
+  <div class="inline-flex rounded-lg border border-white/15 bg-white/10 p-0.5" role="group">
+    <button type="submit" name="unidad" value="t" @click="u = 't'" title="Ver rindes en t/ha y precios en USD/t"
+            :aria-pressed="u === 't'"
+            :class="u === 't' ? 'bg-white text-[#1d4c22] shadow-sm' : 'text-emerald-100 hover:text-white'"
+            class="rounded-md px-2.5 py-1 text-xs font-bold transition">t</button>
+    <button type="submit" name="unidad" value="kg" @click="u = 'kg'" title="Ver rindes en kg/ha y precios en USD/kg"
+            :aria-pressed="u === 'kg'"
+            :class="u === 'kg' ? 'bg-white text-[#1d4c22] shadow-sm' : 'text-emerald-100 hover:text-white'"
+            class="rounded-md px-2.5 py-1 text-xs font-bold transition">kg</button>
+  </div>
+</form>
