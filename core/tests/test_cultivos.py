@@ -54,11 +54,11 @@ class CultivoListDirectTest(TestCase):
         # Verify rendered HTML content directly
         html = response.content.decode('utf-8')
 
-        # Base year and base date calculation
+        # Base year and base date calculation (sin año en tarjeta)
         base_year = datetime.now().year
         base_date = datetime(base_year, 6, 1)
-        expected_inicio = (base_date + timedelta(days=9)).strftime("%d/%m/%Y")
-        expected_fin = (base_date + timedelta(days=89)).strftime("%d/%m/%Y")
+        expected_inicio = (base_date + timedelta(days=9)).strftime("%d/%m")
+        expected_fin = (base_date + timedelta(days=89)).strftime("%d/%m")
 
         self.assertIn("Suelo 1", html)
         self.assertTrue("4.5" in html or "4,5" in html, f"Expected 4.5 or 4,5 in html, got: {html}")
@@ -66,11 +66,21 @@ class CultivoListDirectTest(TestCase):
         self.assertNotIn("Suelo S1", html)
         self.assertIn("Período de siembra:", html)
         self.assertTrue("3.2" in html or "3,2" in html, f"Expected 3.2 or 3,2 in html, got: {html}")
-        self.assertIn(expected_inicio, html)
-        self.assertIn(expected_fin, html)
+        self.assertIn(f"{expected_inicio} al {expected_fin}", html)
+        self.assertNotIn(f"/{base_year}", html)
+        self.assertNotIn(f"ID: {self.cultivo.id}", html)
         self.assertIn("Habilitado", html)
         self.assertIn("De Renta", html)
         self.assertNotIn(">\n            Principal\n", html)
+
+    def test_non_repeating_badge_uses_evitar_repetir_text(self):
+        self.cultivo.no_repetir_sin_intermedio = True
+        self.cultivo.save(update_fields=["no_repetir_sin_intermedio"])
+        request = self.factory.get("/cultivos/")
+        request.user = self.user
+        html = cultivo_list(request).content.decode("utf-8")
+        self.assertIn("Evitar repetir 2 años consecutivos", html)
+        self.assertNotIn("No repetir 2 años consecutivos", html)
 
     def test_cultivo_list_requires_authentication(self):
         response = self.client.get("/cultivos/")
@@ -283,3 +293,47 @@ class CultivoCreateDirectTest(TestCase):
         html = response.content.decode('utf-8')
         self.assertIn("GIRASOL", html)
         self.assertTrue("3.8" in html or "3,8" in html)
+        self.assertIn("Evitar repetir 2 años consecutivos", html)
+        self.assertIn("data-draggable-modal", html)
+
+    def test_cultivo_create_with_day_and_month_without_year(self):
+        from django.contrib.messages.storage.base import BaseStorage
+
+        class DummyStorage(BaseStorage):
+            def _get(self):
+                return [], True
+            def _store(self, messages, response, *args, **kwargs):
+                return []
+
+        # Ventana que cruza fin de año calendario: 15/11 al 10/01
+        data = {
+            "nombre": "Soja Tardia",
+            "tipo": "secundario",
+            "duracion_dias": "120",
+            "siembra_inicio_dia": "15",
+            "siembra_inicio_mes": "11",
+            "siembra_fin_dia": "10",
+            "siembra_fin_mes": "1",
+            f"rendimiento_{self.suelo1.id}": "2.9",
+        }
+        request = self.factory.post("/cultivos/crear/", data)
+        request.user = self.user
+        setattr(request, "_messages", DummyStorage(request))
+        response = cultivo_create(request)
+        self.assertEqual(response.status_code, 200)
+
+        cultivo = Cultivo.objects.get(codigo="SOJA TARDIA")
+        base_year = datetime.now().year
+        base_date = datetime(base_year, 6, 1)
+        self.assertEqual(cultivo.siembra_inicio, (datetime(base_year, 11, 15) - base_date).days + 1)
+        self.assertEqual(cultivo.siembra_fin, (datetime(base_year + 1, 1, 10) - base_date).days + 1)
+        html = response.content.decode("utf-8")
+        self.assertIn("15/11 al 10/01", html)
+
+        # Fecha inválida (30 de febrero) debe rechazarse sin crear cultivo
+        invalido = {**data, "nombre": "Invalido", "siembra_fin_dia": "30", "siembra_fin_mes": "2"}
+        request_bad = self.factory.post("/cultivos/crear/", invalido)
+        request_bad.user = self.user
+        setattr(request_bad, "_messages", DummyStorage(request_bad))
+        cultivo_create(request_bad)
+        self.assertFalse(Cultivo.objects.filter(codigo="INVALIDO").exists())

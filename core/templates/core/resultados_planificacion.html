@@ -84,7 +84,7 @@
         MARGEN ECONÓMICO TOTAL (PROFIT)
       </p>
       <p class="mt-3 text-4xl font-extrabold text-[#2f5e31]">
-        $ {{ planificacion.profit|floatformat:2 }}
+        $ {{ planificacion.profit|floatformat:"2g" }}
         <span class="text-sm font-bold text-[#4d8b4f]">USD</span>
       </p>
       <p class="mt-2 text-xs text-slate-400 font-semibold">
@@ -103,7 +103,7 @@
         INTENSIDAD DE USO DEL SUELO (ILU)
       </p>
       <p class="mt-3 text-4xl font-extrabold text-[#2f5e31]">
-        {{ planificacion.ilu|floatformat:0 }}
+        {{ planificacion.ilu|floatformat:"0g" }}
         <span class="text-sm font-bold text-[#4d8b4f]">DÍAS</span>
       </p>
       <p class="mt-2 text-xs text-slate-400 font-semibold">
@@ -262,7 +262,7 @@
               Margen Estimado
             </p>
             <p class="text-sm font-black text-[#4d8b4f] mt-1">
-              $ {{ bar.profit|floatformat:2 }} USD/ha
+              $ {{ bar.profit|floatformat:"2g" }} USD/ha
             </p>
           </div>
           <div class="col-span-2 md:col-span-1">
@@ -272,7 +272,7 @@
               Ingreso / Costo
             </p>
             <p class="text-xs text-slate-600 font-semibold mt-1">
-              Ing: ${{ bar.ingreso|floatformat:0 }} | Cost: ${{ bar.costo|floatformat:0 }} [USD/ha]
+              Ing: ${{ bar.ingreso|floatformat:"0g" }} | Cost: ${{ bar.costo|floatformat:"0g" }} [USD/ha]
             </p>
           </div>
         </div>

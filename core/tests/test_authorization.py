@@ -262,12 +262,12 @@ class RoleAuthorizationTest(TestCase):
             self.assertNotIn(label, reader_html)
 
         self.client.force_login(self.editor)
-        editor_costs = self.client.get(reverse("costo_list")).content.decode()
+        editor_costs = self.client.get(reverse("costo_list"), {"filtrar": "1"}).content.decode()
         self.assertIn(f'name="costo_{self.cost.pk}"', editor_costs)
         self.assertIn("Guardar Cambios", editor_costs)
 
         self.client.force_login(self.reader)
-        reader_costs = self.client.get(reverse("costo_list")).content.decode()
+        reader_costs = self.client.get(reverse("costo_list"), {"filtrar": "1"}).content.decode()
         self.assertNotIn(f'name="costo_{self.cost.pk}"', reader_costs)
         self.assertNotIn("Guardar Cambios", reader_costs)
         self.assertIn("Nueva planificación", self.client.get(reverse("planificacion_list")).content.decode())

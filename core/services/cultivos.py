@@ -31,6 +31,22 @@ def cultivos_habilitados_para_usuario(usuario):
     )
 
 
+def _parse_fecha_campania(valor, base_year):
+    """Convierte 'MM-DD', 'DD/MM' o 'YYYY-MM-DD' en una fecha dentro de la campaña 01/06–31/05."""
+    valor = (valor or "").strip()
+    if len(valor) == 10 and valor[4] == "-" and valor[7] == "-":
+        return datetime.strptime(valor, "%Y-%m-%d")
+    if "-" in valor:
+        mes_raw, dia_raw = valor.split("-", 1)
+    elif "/" in valor:
+        dia_raw, mes_raw = valor.split("/", 1)
+    else:
+        raise ValueError("Formato de fecha inválido")
+    mes, dia = int(mes_raw), int(dia_raw)
+    anio = base_year if mes >= 6 else base_year + 1
+    return datetime(anio, mes, dia)
+
+
 def crear_cultivo(actor, *, nombre, tipo, duracion_dias, siembra_inicio_fecha,
                   siembra_fin_fecha, no_repetir, rendimientos):
     require_editor(actor)
@@ -50,9 +66,10 @@ def crear_cultivo(actor, *, nombre, tipo, duracion_dias, siembra_inicio_fecha,
     if len(codigo) > 50 or tipo not in Cultivo.Tipo.values:
         raise ValidationError("El tipo de cultivo o la longitud del nombre no es válido.")
     try:
-        base_date = datetime(datetime.now().year, 6, 1)
-        inicio_dt = datetime.strptime(siembra_inicio_fecha, "%Y-%m-%d")
-        fin_dt = datetime.strptime(siembra_fin_fecha, "%Y-%m-%d")
+        base_year = datetime.now().year
+        base_date = datetime(base_year, 6, 1)
+        inicio_dt = _parse_fecha_campania(siembra_inicio_fecha, base_year)
+        fin_dt = _parse_fecha_campania(siembra_fin_fecha, base_year)
         siembra_inicio = (inicio_dt - base_date).days + 1
         siembra_fin = (fin_dt - base_date).days + 1
     except (TypeError, ValueError) as exc:

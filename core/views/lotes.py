@@ -76,7 +76,14 @@ def lote_list(
             key=lambda c: c["anio_inicio"],
             reverse=True,
         )
+        orden_estacion = {"invierno": 0, "verano": 1}
         for campania in lote.historial:
+            campania["cultivos"].sort(
+                key=lambda h: (
+                    orden_estacion.get(historial.estacion_de_cultivo(h.cultivo), 2),
+                    h.cultivo.codigo,
+                )
+            )
             cultivos_historial = campania["cultivos"]
             campania["cultivo_1"] = cultivos_historial[0].cultivo
             campania["rendimiento_1"] = cultivos_historial[0].rendimiento_vista
@@ -139,7 +146,7 @@ def lote_create(request):
     except ValidationError as exc:
         return lote_list(request, create_error=exc.messages[0], create_nombre=nombre,
                          create_ambientes=raw)
-    messages.success(request, f"Lote {lote.codigo} ({nombre}) creado con éxito.")
+    messages.success(request, f"Lote {lote.nombre} creado con éxito.")
     return lote_list(request)
 
 
@@ -156,7 +163,7 @@ def lote_update(request, pk):
     except ValidationError as exc:
         messages.error(request, exc.messages[0])
     else:
-        messages.success(request, f"Lote {lote.codigo} actualizado con éxito.")
+        messages.success(request, f"Lote {lote.nombre} actualizado con éxito.")
     return lote_list(request)
 
 
@@ -167,7 +174,7 @@ def lote_toggle(request, pk):
     get_object_or_404(Lote, pk=pk, usuario=request.user)
     lote = lotes.alternar_lote(request.user, pk)
     estado = "activado" if lote.habilitado else "desactivado"
-    messages.success(request, f"Lote {lote.codigo} {estado}.")
+    messages.success(request, f"Lote {lote.nombre} {estado}.")
     return lote_list(request)
 
 
@@ -189,7 +196,7 @@ def lote_historial_add(request, pk):
     except ValidationError as exc:
         messages.error(request, exc.messages[0])
     else:
-        messages.success(request, f"Historial de {campania.etiqueta} cargado para el lote {lote.codigo}.")
+        messages.success(request, f"Historial de {campania.etiqueta} cargado para el lote {lote.nombre}.")
     return lote_list(request)
 
 
