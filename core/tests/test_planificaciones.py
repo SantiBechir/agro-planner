@@ -144,7 +144,20 @@ class ResultadosPlanificacionTemplateTest(TestCase):
         )
 
         self.assertNotIn("bar.costo|floatformat", html)
-        self.assertIn("Cost: $21820 [USD/ha]", html)
+        self.assertIn("$ 20.538,48", html)
+        self.assertIn("Ing: $42.358 | Cost: $21.820 [USD/ha]", html)
+
+    def test_planificaciones_list_formats_thousands_and_decimals(self):
+        html = render_to_string(
+            "core/planificaciones.html",
+            {
+                "planificaciones": [
+                    Planificacion(id=1, nombre="Campaña 2026", profit=123456.78, ilu=1450, estado="completado"),
+                ],
+            },
+        )
+        self.assertIn("123.456,78", html)
+        self.assertIn("1.450 días de", html)
 
 
 from .service_support import ServiceTestCase

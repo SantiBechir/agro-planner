@@ -11,11 +11,17 @@
   haSel: [{% for ambiente in create_ambientes %}'{{ ambiente.ha|escapejs }}'{% if not forloop.last %}, {% endif %}{% endfor %}],
   resetCreateForm() {
     this.showModal = true;
+    this.createErrorVisible = false;
     this.nombreLote = '';
     this.numAmbientes = 1;
     this.sueloSel = [''];
     this.rendimientoSel = [''];
     this.haSel = [''];
+    if (window.resetModalPosition) window.resetModalPosition(this.$root);
+  },
+  closeCreateModal() {
+    this.showModal = false;
+    this.createErrorVisible = false;
   }
 }"
 >
@@ -77,11 +83,11 @@
       ></div>
 
       <!-- Cabecera Card -->
-      <div>
-        <div class="flex items-center justify-between gap-2">
+      <div class="flex items-start justify-between gap-2">
+        <div class="min-w-0 flex flex-wrap items-center gap-2">
           <!-- Nombre del lote -->
           <h3
-            class="text-xl font-bold text-[#2f5e31] group-hover:scale-[1.01] transition duration-300"
+            class="min-w-0 break-words text-xl font-bold text-[#2f5e31] group-hover:scale-[1.01] transition duration-300"
           >
             {{ lote.nombre }}
           </h3>
@@ -92,13 +98,21 @@
           >
           {% endif %}
         </div>
-
-        <!-- ID -->
-        <p
-          class="text-[10px] text-slate-500 font-semibold tracking-wider mt-0.5 uppercase"
+        {% if request.user.can_edit_agricultural_data %}
+        <form
+          hx-post="{% url 'lote_toggle' lote.id %}"
+          hx-target="#main-content"
+          class="shrink-0"
         >
-          ID: {{ lote.codigo }}
-        </p>
+          {% csrf_token %}
+          <button
+            type="submit"
+            class="px-3 py-1.5 rounded-lg text-xs font-bold transition border {% if lote.habilitado %}bg-white hover:bg-red-50 text-red-700 border-red-200{% else %}bg-[#4d8b4f] hover:bg-[#3d6f3f] text-white border-[#4d8b4f]{% endif %}"
+          >
+            {% if lote.habilitado %}Desactivar{% else %}Activar{% endif %}
+          </button>
+        </form>
+        {% endif %}
       </div>
 
       <!-- Detalles Hectáreas -->
@@ -149,9 +163,6 @@
           class="mt-3 bg-slate-50 border border-slate-200/60 rounded-xl p-3 space-y-3"
         >
           {% csrf_token %}
-          <p class="text-[10px] text-slate-500">
-            Código inmutable: <strong>{{ lote.codigo }}</strong>
-          </p>
           <div>
             <label class="block text-[10px] font-bold text-slate-400 mb-0.5"
               >Nombre del lote</label
@@ -226,21 +237,6 @@
           </button>
         </form>
       </details>
-
-      <!-- Toggle habilitado -->
-      <form
-        hx-post="{% url 'lote_toggle' lote.id %}"
-        hx-target="#main-content"
-        class="mt-4"
-      >
-        {% csrf_token %}
-        <button
-          type="submit"
-          class="w-full px-4 py-2 rounded-xl text-xs font-bold transition border {% if lote.habilitado %}bg-white hover:bg-red-50 text-red-700 border-red-200{% else %}bg-[#4d8b4f] hover:bg-[#3d6f3f] text-white border-[#4d8b4f]{% endif %}"
-        >
-          {% if lote.habilitado %}Desactivar{% else %}Activar{% endif %}
-        </button>
-      </form>
       {% endif %}
 
       <!-- Separador -->
@@ -516,26 +512,25 @@
   {% if request.user.can_edit_agricultural_data %}
   <div
     x-show="showModal"
-    class="fixed inset-0 z-50 overflow-y-auto"
+    @keydown.escape.window="if (showModal) closeCreateModal()"
+    class="fixed inset-0 z-50 pointer-events-none"
     style="display: none"
   >
-    <!-- Fondo oscuro -->
-    <div
-      class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm transition-opacity"
-    ></div>
-
     <!-- Contenedor del Modal -->
-    <div class="flex min-h-full items-center justify-center p-4 text-center">
+    <div class="flex min-h-full items-center justify-center p-4 text-center pointer-events-none">
       <div
-        @click.away="showModal = false"
-        class="relative transform overflow-hidden rounded-2xl bg-white p-6 text-left shadow-2xl transition-all sm:my-8 sm:w-full sm:max-w-lg border border-emerald-500/10"
+        data-draggable-modal
+        class="pointer-events-auto relative max-h-[90vh] overflow-y-auto rounded-2xl bg-white p-6 text-left shadow-2xl ring-1 ring-slate-900/10 sm:w-full sm:max-w-lg border border-slate-300"
       >
         <div
-          class="flex items-center justify-between border-b border-slate-200 pb-4 mb-4"
+          data-drag-handle
+          title="Arrastrar ventana"
+          class="flex items-center justify-between border-b border-slate-200 pb-4 mb-4 cursor-move select-none"
         >
           <h3 class="text-lg font-bold text-[#2f5e31]">Agregar Nuevo Lote</h3>
           <button
-            @click="showModal = false"
+            type="button"
+            @click="closeCreateModal()"
             class="text-slate-400 hover:text-slate-600 transition"
           >
             <svg
@@ -685,7 +680,7 @@
           >
             <button
               type="button"
-              @click="showModal = false"
+              @click="closeCreateModal()"
               class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-sm transition"
             >
               Cancelar

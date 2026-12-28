@@ -44,6 +44,8 @@ def _filtros_costos(params, *, default_tab="detalle", saved_comparisons=None):
     return {
         "selected_tab": selected_tab,
         "solo_pendientes": params.get("pendientes") == "1",
+        "filtrar_lista": params.get("filtrar") == "1",
+        "tiene_pagina": "page" in params or "arrendamiento_page" in params,
         "selected_tipo": selected_tipo,
         "selected_campania": selected_campania,
         "selected_cultivo": selected_cultivo,
@@ -60,6 +62,35 @@ def _filtros_costos(params, *, default_tab="detalle", saved_comparisons=None):
         "selected_page": selected_page,
         "selected_arrendamiento_page": selected_arrendamiento_page,
     }
+
+
+def _lista_filtrada(filtros, *, es_post=False):
+    if es_post:
+        return True
+    tab = filtros["selected_tab"]
+    if tab == "detalle":
+        return bool(
+            filtros["filtrar_lista"]
+            or filtros["selected_tipo"]
+            or filtros["selected_campania"]
+            or filtros["selected_cultivo"]
+            or filtros["solo_pendientes"]
+            or filtros["tiene_pagina"]
+        )
+    if tab == "margenes" and filtros["mb_view"] == "lista":
+        return bool(
+            filtros["filtrar_lista"]
+            or filtros["selected_campania"]
+            or filtros["selected_cultivo"]
+            or filtros["selected_suelo"]
+        )
+    if tab == "indiferencia" and filtros["ri_view"] == "lista":
+        return bool(
+            filtros["filtrar_lista"]
+            or filtros["selected_campania"]
+            or filtros["selected_cultivo"]
+        )
+    return True
 
 
 def _actualizar_costos(request, cultivo_id):
@@ -97,14 +128,16 @@ def _decorar_costos_vista(costos_lista, unidad):
         costo.decimales_vista = etiquetas["formato_precio"] if por_masa else "2g"
 
 
-def _contexto_costos(usuario, filtros, cultivo):
+def _contexto_costos(usuario, filtros, cultivo, *, es_post=False):
     unidad = unidades.unidad_usuario(usuario)
     selected_tab = filtros["selected_tab"]
+    lista_filtrada = _lista_filtrada(filtros, es_post=es_post)
     catalogos = costos.consultar_catalogos()
     anio_base = costos.anio_base_costos()
     contexto = {
         **catalogos,
         **{key: value for key, value in filtros.items() if key != "selected_arrendamiento_page"},
+        "lista_sin_filtros": not lista_filtrada,
         "show_standard_indicator_filters": (
             selected_tab == "margenes" and filtros["mb_view"] == "lista"
         ) or (selected_tab == "indiferencia" and filtros["ri_view"] == "lista"),
@@ -130,6 +163,11 @@ def _contexto_costos(usuario, filtros, cultivo):
     }
 
     if selected_tab == "detalle":
+        if not lista_filtrada:
+            economia.decorar_catalogos(
+                None, None, catalogos["campanias"], catalogos["tipos_costo"], anio_base,
+            )
+            return contexto
         listado = costos.consultar_costos(usuario, **{
             key: filtros[key] for key in (
                 "selected_tipo", "selected_campania", "selected_cultivo",
@@ -159,6 +197,8 @@ def _contexto_costos(usuario, filtros, cultivo):
         return contexto
 
     economia.decorar_catalogos(None, None, catalogos["campanias"], (), anio_base)
+    if not lista_filtrada:
+        return contexto
     indicator_filter_keys = ["selected_campania", "selected_cultivo"]
     if selected_tab == "margenes":
         indicator_filter_keys.append("selected_suelo")
@@ -238,4 +278,8 @@ def costo_list(request):
         resultado = _actualizar_costos(request, cultivo.pk if cultivo else None)
         if resultado is not None and resultado.cultivo_habilitado is not None:
             cultivo = resultado.cultivo_habilitado
-    return render(request, "core/costos_list.html", _contexto_costos(request.user, filtros, cultivo))
+    return render(
+        request,
+        "core/costos_list.html",
+        _contexto_costos(request.user, filtros, cultivo, es_post=request.method == "POST"),
+    )

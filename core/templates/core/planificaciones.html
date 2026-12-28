@@ -126,13 +126,13 @@
             <td
               class="whitespace-nowrap px-6 py-4.5 text-sm font-extrabold text-[#4d8b4f]"
             >
-              {% if plan.profit is not null %} $ {{ plan.profit|floatformat:2 }}
+              {% if plan.profit is not null %} $ {{ plan.profit|floatformat:"2g" }}
               USD {% else %} - {% endif %}
             </td>
             <td
               class="whitespace-nowrap px-6 py-4.5 text-sm text-slate-600 font-bold"
             >
-              {% if plan.ilu is not null %} {{ plan.ilu|floatformat:0 }} días de
+              {% if plan.ilu is not null %} {{ plan.ilu|floatformat:"0g" }} días de
               uso {% else %} - {% endif %}
             </td>
           </tr>

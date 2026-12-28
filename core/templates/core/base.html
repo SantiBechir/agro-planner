@@ -260,6 +260,56 @@
                 window.location.reload();
             }
         });
+        function resetModalPosition(container) {
+            const root = container || document;
+            root.querySelectorAll('[data-draggable-modal]').forEach((modal) => {
+                modal.dataset.dragX = '0';
+                modal.dataset.dragY = '0';
+                modal.style.transform = '';
+            });
+        }
+        document.addEventListener('pointerdown', (event) => {
+            if (event.button !== 0) return;
+            if (event.target.closest('button, a, input, select, textarea, label')) return;
+            const handle = event.target.closest('[data-drag-handle]');
+            const modal = handle?.closest('[data-draggable-modal]');
+            if (!handle || !modal) return;
+
+            event.preventDefault();
+            const startX = event.clientX;
+            const startY = event.clientY;
+            const origX = Number(modal.dataset.dragX || 0);
+            const origY = Number(modal.dataset.dragY || 0);
+            const rect = modal.getBoundingClientRect();
+            const minDx = 48 - rect.right;
+            const maxDx = window.innerWidth - 48 - rect.left;
+            const minDy = 8 - rect.top;
+            const maxDy = window.innerHeight - 48 - rect.top;
+            const prevTransition = modal.style.transition;
+            modal.style.transition = 'none';
+            if (handle.setPointerCapture) {
+                try { handle.setPointerCapture(event.pointerId); } catch (_) {}
+            }
+
+            const onMove = (moveEvent) => {
+                const dx = Math.min(maxDx, Math.max(minDx, moveEvent.clientX - startX));
+                const dy = Math.min(maxDy, Math.max(minDy, moveEvent.clientY - startY));
+                const nextX = origX + dx;
+                const nextY = origY + dy;
+                modal.dataset.dragX = String(nextX);
+                modal.dataset.dragY = String(nextY);
+                modal.style.transform = `translate3d(${nextX}px, ${nextY}px, 0)`;
+            };
+            const onUp = () => {
+                modal.style.transition = prevTransition;
+                window.removeEventListener('pointermove', onMove);
+                window.removeEventListener('pointerup', onUp);
+                window.removeEventListener('pointercancel', onUp);
+            };
+            window.addEventListener('pointermove', onMove);
+            window.addEventListener('pointerup', onUp);
+            window.addEventListener('pointercancel', onUp);
+        });
         document.addEventListener('DOMContentLoaded', renderIndifferenceChart);
         document.addEventListener('htmx:afterSettle', renderIndifferenceChart);
         document.addEventListener('DOMContentLoaded', renderMarginCharts);

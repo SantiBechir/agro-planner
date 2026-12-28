@@ -81,7 +81,7 @@ class CostoListDirectTest(TestCase):
                 valor=300.0 + index,
             )
 
-        request = self.factory.get('/costos/')
+        request = self.factory.get('/costos/?filtrar=1')
         request.user = self.user
 
         response = costo_list(request)
@@ -107,7 +107,7 @@ class CostoListDirectTest(TestCase):
             valor=10.0,
         )
 
-        request = self.factory.get('/costos/')
+        request = self.factory.get('/costos/?filtrar=1')
         request.user = self.user
 
         response = costo_list(request)
@@ -150,7 +150,7 @@ class CostoListDirectTest(TestCase):
             valor=5000.0,
         )
 
-        request = self.factory.get('/costos/')
+        request = self.factory.get('/costos/?filtrar=1')
         request.user = self.user
 
         response = costo_list(request)
@@ -255,4 +255,51 @@ class CostoListDirectTest(TestCase):
                 response = costo_list(request_tab)
             self.assertEqual(response.status_code, 200)
             list_mock.assert_not_called()
-            self.assertIn("2025/2026", response.content.decode("utf-8"))
+            html = response.content.decode("utf-8")
+            self.assertIn("2025/2026", html)
+            self.assertIn("Análisis gráfico", html)
+            self.assertNotIn("Análisis de barras", html)
+
+    def test_lists_start_blank_until_filtered_and_use_rendimiento_headers(self):
+        suelo = TipoSuelo.objects.create(codigo="S1", nombre="Molisol")
+        RendimientoCultivoSuelo.objects.create(cultivo=self.cultivo, tipo_suelo=suelo, valor=4.0)
+        CompatibilidadCultivoSuelo.objects.create(cultivo=self.cultivo, tipo_suelo=suelo, compatible=True)
+
+        # Lista Detallada sin filtro arranca en blanco
+        req_det = self.factory.get("/costos/?tab=detalle")
+        req_det.user = self.user
+        with patch("core.views.costos.costos.consultar_costos") as mock_det:
+            html_det = costo_list(req_det).content.decode("utf-8")
+        mock_det.assert_not_called()
+        self.assertIn("Seleccioná al menos un filtro", html_det)
+        self.assertNotIn("Precios y costos generales", html_det)
+
+        # Márgenes Lista sin filtro arranca en blanco y usa columna Rendimiento
+        req_mb = self.factory.get("/costos/?tab=margenes&mb_view=lista")
+        req_mb.user = self.user
+        with patch("core.views.costos.build_economic_indicators") as mock_ind:
+            html_mb = costo_list(req_mb).content.decode("utf-8")
+        mock_ind.assert_not_called()
+        self.assertIn("presioná Actualizar para ver los márgenes", html_mb)
+        self.assertIn(">Rendimiento<", html_mb)
+        self.assertNotIn(">Nivel<", html_mb)
+
+        # Márgenes Lista con filtro muestra valores formateados con punto de miles
+        req_mb_filt = self.factory.get(f"/costos/?tab=margenes&mb_view=lista&cultivo={self.cultivo.id}")
+        req_mb_filt.user = self.user
+        html_mb_filt = costo_list(req_mb_filt).content.decode("utf-8")
+        self.assertIn("1.280,00", html_mb_filt)  # 4 t/ha * 320 USD/t
+
+        # Márgenes Gráfico indica Rendimiento sobre Alto/Medio/Bajo
+        req_mb_graf = self.factory.get(f"/costos/?tab=margenes&mb_view=grafico&mb_cultivo={self.cultivo.id}&mb_cultivo_mode=selected")
+        req_mb_graf.user = self.user
+        html_mb_graf = costo_list(req_mb_graf).content.decode("utf-8")
+        self.assertIn(">Rendimiento<", html_mb_graf)
+
+        # RI Lista sin filtro arranca en blanco
+        req_ri = self.factory.get("/costos/?tab=indiferencia&ri_view=lista")
+        req_ri.user = self.user
+        with patch("core.views.costos.build_economic_indicators") as mock_ri:
+            html_ri = costo_list(req_ri).content.decode("utf-8")
+        mock_ri.assert_not_called()
+        self.assertIn("presioná Actualizar para ver el rendimiento de indiferencia", html_ri)

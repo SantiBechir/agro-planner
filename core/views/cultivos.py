@@ -15,6 +15,32 @@ from core.services.costos import costos_para_usuario
 
 logger = logging.getLogger(__name__)
 
+# Meses ordenados según el año agrícola (01/06 al 31/05), sin año calendario.
+MESES_SIEMBRA = (
+    (6, "Junio", 30),
+    (7, "Julio", 31),
+    (8, "Agosto", 31),
+    (9, "Septiembre", 30),
+    (10, "Octubre", 31),
+    (11, "Noviembre", 30),
+    (12, "Diciembre", 31),
+    (1, "Enero", 31),
+    (2, "Febrero", 28),
+    (3, "Marzo", 31),
+    (4, "Abril", 30),
+    (5, "Mayo", 31),
+)
+
+
+def _fecha_siembra_post(post, prefijo):
+    dia = (post.get(f"{prefijo}_dia") or "").strip()
+    mes = (post.get(f"{prefijo}_mes") or "").strip()
+    if dia or mes:
+        if not (dia.isdigit() and mes.isdigit()):
+            return "invalid"
+        return f"{int(mes):02d}-{int(dia):02d}"
+    return (post.get(f"{prefijo}_fecha") or "").strip()
+
 
 @login_required(login_url="login")
 def cultivo_list(request, form_data=None, open_modal=False):
@@ -69,11 +95,11 @@ def cultivo_list(request, form_data=None, open_modal=False):
         cultivo.costos_pendientes = conteos["costos_pendientes"] if conteos else 0
         cultivo.arrendamientos_pendientes = conteos["arrendamientos_pendientes"] if conteos else 0
         cultivo.habilitado_optimizacion = cultivo.pk in habilitados
-        # Calcular fechas de inicio y fin asumiendo campaña del 01/06 al 31/05 del año siguiente
+        # Calcular fechas de inicio y fin asumiendo campaña del 01/06 al 31/05 (sin año)
         st_date = base_date + timedelta(days=int(cultivo.siembra_inicio) - 1)
         ht_date = base_date + timedelta(days=int(cultivo.siembra_fin) - 1)
-        cultivo.siembra_inicio_fecha = st_date.strftime("%d/%m/%Y")
-        cultivo.siembra_fin_fecha = ht_date.strftime("%d/%m/%Y")
+        cultivo.siembra_inicio_fecha = st_date.strftime("%d/%m")
+        cultivo.siembra_fin_fecha = ht_date.strftime("%d/%m")
         # Rendimientos por tipo de suelo
         cultivo.rendimientos = [
             {
@@ -83,17 +109,14 @@ def cultivo_list(request, form_data=None, open_modal=False):
             for r in cultivo.rendimientos_ordenados
         ]
 
-    min_date = f"{base_year}-06-01"
-    max_date = f"{base_year + 1}-05-31"
-
     return render(
         request,
         "core/cultivos_list.html",
         {
             "cultivos": cultivos,
             "tipos_suelo": tipos_suelo,
-            "min_date": min_date,
-            "max_date": max_date,
+            "meses_siembra": MESES_SIEMBRA,
+            "dias_mes": range(1, 32),
             "form_data": form_data,
             "open_modal": open_modal,
         }
@@ -110,8 +133,8 @@ def cultivo_create(request):
         cultivo = crear_cultivo(
             request.user, nombre=request.POST.get("nombre"), tipo=request.POST.get("tipo"),
             duracion_dias=request.POST.get("duracion_dias"),
-            siembra_inicio_fecha=request.POST.get("siembra_inicio_fecha"),
-            siembra_fin_fecha=request.POST.get("siembra_fin_fecha"),
+            siembra_inicio_fecha=_fecha_siembra_post(request.POST, "siembra_inicio"),
+            siembra_fin_fecha=_fecha_siembra_post(request.POST, "siembra_fin"),
             no_repetir=form_data["no_repetir_sin_intermedio"],
             rendimientos={suelo_id: request.POST.get(f"rendimiento_{suelo_id}", 0.0)
                           for suelo_id in TipoSuelo.objects.values_list("id", flat=True)},

@@ -69,6 +69,14 @@ class LoteCreateDirectTest(TestCase):
         html = response.content.decode('utf-8')
         self.assertIn("Parcela Norte", html)
         self.assertIn("Suelo Molisol", html)
+        self.assertNotIn("ID: J1", html)
+        self.assertNotIn("Código inmutable", html)
+        self.assertIn("this.createErrorVisible = false;", html)
+        self.assertIn("data-draggable-modal", html)
+        self.assertIn("data-drag-handle", html)
+        # Botón Desactivar en la cabecera junto al nombre (antes de HECTÁREAS)
+        self.assertLess(html.index("Parcela Norte"), html.index("Desactivar"))
+        self.assertLess(html.index("Desactivar"), html.index("HECTÁREAS"))
 
     def test_auto_codigo_increments_from_highest_j_code(self):
         self._create_lote(codigo="J10", nombre="Lote J10")
