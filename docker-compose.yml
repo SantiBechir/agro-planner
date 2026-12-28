@@ -30,6 +30,14 @@ services:
       SOLVER_TIME_LIMIT: ${SOLVER_TIME_LIMIT:-300}
       SOLVER_THREADS: ${SOLVER_THREADS:-2}
       MAX_ACTIVE_PLANIFICATIONS: ${MAX_ACTIVE_PLANIFICATIONS:-5}
+      EMAIL_BACKEND: ${EMAIL_BACKEND:-django.core.mail.backends.smtp.EmailBackend}
+      EMAIL_HOST: ${EMAIL_HOST:-}
+      EMAIL_PORT: ${EMAIL_PORT:-587}
+      EMAIL_HOST_USER: ${EMAIL_HOST_USER:-}
+      EMAIL_HOST_PASSWORD: ${EMAIL_HOST_PASSWORD:-}
+      EMAIL_USE_TLS: ${EMAIL_USE_TLS:-true}
+      DEFAULT_FROM_EMAIL: ${DEFAULT_FROM_EMAIL:-no-reply@agroplanner.local}
+      PASSWORD_RESET_TIMEOUT: ${PASSWORD_RESET_TIMEOUT:-86400}
     depends_on:
       db:
         condition: service_healthy

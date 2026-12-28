@@ -302,6 +302,25 @@ class LoteListHistorialGroupingTest(TestCase):
         # Campaign without yield shows just the crop name
         self.assertNotIn("(None kg/ha)", html)
 
+    def test_doble_cultivo_muestra_primero_invierno_y_luego_verano(self):
+        # MAIZ (verano) ordena alfabéticamente antes que TRIGO (invierno),
+        # pero en la campaña debe mostrarse siempre invierno → verano.
+        maiz = Cultivo.objects.create(
+            codigo="MAIZ", nombre="Maíz", tipo=Cultivo.Tipo.PRINCIPAL,
+            duracion_dias=130, siembra_inicio=120, siembra_fin=180,
+        )
+        HistorialLoteCultivo.objects.create(
+            lote=self.lote, cultivo=maiz,
+            campania_historica=self.ch1, rendimiento_kg_ha=9000,
+        )
+        HistorialLoteCultivo.objects.create(
+            lote=self.lote, cultivo=self.trigo,
+            campania_historica=self.ch1, rendimiento_kg_ha=3500,
+        )
+
+        html = self._get_lotes_html()
+        self.assertIn("TRIGO (3.500 kg/ha) + MAÍZ (9.000 kg/ha)", html)
+
     def test_historial_se_muestra_en_toneladas_si_el_usuario_lo_elige(self):
         HistorialLoteCultivo.objects.create(
             lote=self.lote, cultivo=self.trigo,

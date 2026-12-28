@@ -26,7 +26,7 @@
       <div class="overflow-x-auto">
         <table class="min-w-full text-left text-sm">
           <thead class="bg-slate-50 text-slate-600"><tr><th class="px-4 py-3">Código</th><th class="px-4 py-3">Nombre</th><th class="px-4 py-3">Superficie (ha)</th></tr></thead>
-          <tbody class="divide-y divide-slate-100">{% for lote in datos.lotes %}<tr><td class="px-4 py-3">{{ lote.codigo }}</td><td class="px-4 py-3">{{ lote.nombre }}</td><td class="px-4 py-3">{{ lote.superficie_ha|floatformat:2 }}</td></tr>{% endfor %}</tbody>
+          <tbody class="divide-y divide-slate-100">{% for lote in datos.lotes %}<tr><td class="px-4 py-3">{{ lote.codigo }}</td><td class="px-4 py-3">{{ lote.nombre }}</td><td class="px-4 py-3">{{ lote.superficie_ha|floatformat:"2g" }}</td></tr>{% endfor %}</tbody>
         </table>
       </div>
     </details>
@@ -40,7 +40,7 @@
           <div class="overflow-x-auto">
             <table class="min-w-full bg-white text-left text-sm">
               <thead class="bg-slate-50 text-slate-600"><tr><th class="px-4 py-3">Campaña</th><th class="px-4 py-3">Mínimo (ha)</th><th class="px-4 py-3">Máximo (ha)</th></tr></thead>
-              <tbody class="divide-y divide-slate-100">{% for limite in grupo.list %}<tr><td class="px-4 py-3">{{ limite.campania }}</td><td class="px-4 py-3">{{ limite.min_ha|floatformat:2 }}</td><td class="px-4 py-3">{{ limite.max_ha|floatformat:2 }}</td></tr>{% endfor %}</tbody>
+              <tbody class="divide-y divide-slate-100">{% for limite in grupo.list %}<tr><td class="px-4 py-3">{{ limite.campania }}</td><td class="px-4 py-3">{{ limite.min_ha|floatformat:"2g" }}</td><td class="px-4 py-3">{{ limite.max_ha|floatformat:"2g" }}</td></tr>{% endfor %}</tbody>
             </table>
           </div>
         </details>
