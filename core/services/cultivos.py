@@ -47,9 +47,8 @@ def _parse_fecha_campania(valor, base_year):
     return datetime(anio, mes, dia)
 
 
-def crear_cultivo(actor, *, nombre, tipo, duracion_dias, siembra_inicio_fecha,
-                  siembra_fin_fecha, no_repetir, rendimientos):
-    require_editor(actor)
+def _validar_datos_cultivo(*, nombre, tipo, duracion_dias, siembra_inicio_fecha,
+                           siembra_fin_fecha, rendimientos, excluir_pk=None):
     nombre = (nombre or "").strip()
     if len(nombre) > 100:
         raise ValidationError("El nombre del cultivo debe tener hasta 100 caracteres.")
@@ -57,9 +56,12 @@ def crear_cultivo(actor, *, nombre, tipo, duracion_dias, siembra_inicio_fecha,
         unicodedata.normalize("NFD", nombre).encode("ascii", "ignore")
         .decode("utf-8").upper().strip()
     ) if nombre else ""
-    if nombre and Cultivo.objects.filter(nombre__iexact=nombre.strip()).exists():
+    qs_nombre = Cultivo.objects.filter(nombre__iexact=nombre)
+    if excluir_pk is not None:
+        qs_nombre = qs_nombre.exclude(pk=excluir_pk)
+    if nombre and qs_nombre.exists():
         raise ValidationError(f"Ya existe un cultivo con el nombre '{nombre}'.")
-    if Cultivo.objects.filter(codigo=codigo).exists():
+    if excluir_pk is None and Cultivo.objects.filter(codigo=codigo).exists():
         raise ValidationError(f"Ya existe un cultivo con el código '{codigo}'.")
     if not all((codigo, nombre, tipo, duracion_dias, siembra_inicio_fecha, siembra_fin_fecha)):
         raise ValidationError("Todos los campos son obligatorios.")
@@ -80,21 +82,45 @@ def crear_cultivo(actor, *, nombre, tipo, duracion_dias, siembra_inicio_fecha,
         duracion = int(duracion_dias)
         if not 1 <= duracion <= 365:
             raise ValueError
-        rendimientos = {key: float(value) for key, value in rendimientos.items()}
-        if any(not isfinite(value) or value < 0 for value in rendimientos.values()):
+        rendimientos_limpios = {
+            key: float(value.strip().replace(",", ".")) if isinstance(value, str) else float(value)
+            for key, value in rendimientos.items()
+        }
+        if any(not isfinite(value) or value < 0 for value in rendimientos_limpios.values()):
             raise ValueError
     except (TypeError, ValueError, OverflowError) as exc:
-        raise ValidationError("Ingrese una duración de 1 a 365 días y rendimientos válidos mayores o iguales a cero.") from exc
+        raise ValidationError(
+            "Ingrese una duración de 1 a 365 días y rendimientos válidos mayores o iguales a cero."
+        ) from exc
+    return {
+        "codigo": codigo.strip().upper(),
+        "nombre": nombre,
+        "tipo": tipo,
+        "duracion": duracion,
+        "siembra_inicio": siembra_inicio,
+        "siembra_fin": siembra_fin,
+        "rendimientos": rendimientos_limpios,
+    }
+
+
+def crear_cultivo(actor, *, nombre, tipo, duracion_dias, siembra_inicio_fecha,
+                  siembra_fin_fecha, no_repetir, rendimientos):
+    require_editor(actor)
+    datos = _validar_datos_cultivo(
+        nombre=nombre, tipo=tipo, duracion_dias=duracion_dias,
+        siembra_inicio_fecha=siembra_inicio_fecha,
+        siembra_fin_fecha=siembra_fin_fecha, rendimientos=rendimientos,
+    )
     try:
         with transaction.atomic():
             cultivo = Cultivo.objects.create(
-                codigo=codigo.strip().upper(),
-                nombre=nombre.strip(),
+                codigo=datos["codigo"],
+                nombre=datos["nombre"],
                 creado_por=actor,
-                tipo=tipo,
-                duracion_dias=duracion,
-                siembra_inicio=siembra_inicio,
-                siembra_fin=siembra_fin,
+                tipo=datos["tipo"],
+                duracion_dias=datos["duracion"],
+                siembra_inicio=datos["siembra_inicio"],
+                siembra_fin=datos["siembra_fin"],
                 no_repetir_sin_intermedio=no_repetir,
                 habilitado_optimizacion=False,
             )
@@ -102,7 +128,7 @@ def crear_cultivo(actor, *, nombre, tipo, duracion_dias, siembra_inicio_fecha,
             # Crear rendimientos y compatibilidades por cada tipo de suelo
             tipos_suelo = TipoSuelo.objects.all()
             for suelo in tipos_suelo:
-                rend_val = rendimientos.get(suelo.id, 0.0)
+                rend_val = datos["rendimientos"].get(suelo.id, 0.0)
                 RendimientoCultivoSuelo.objects.create(
                     cultivo=cultivo,
                     tipo_suelo=suelo,
@@ -119,6 +145,45 @@ def crear_cultivo(actor, *, nombre, tipo, duracion_dias, siembra_inicio_fecha,
             preparar_costos_cultivo(actor, cultivo)
     except (TypeError, ValueError) as exc:
         raise ValidationError("Los datos del cultivo no son válidos.") from exc
+    return cultivo
+
+
+def actualizar_cultivo(actor, *, cultivo_id, nombre, tipo, duracion_dias,
+                       siembra_inicio_fecha, siembra_fin_fecha, no_repetir, rendimientos):
+    """Edita los parámetros agronómicos de un cultivo propio manteniendo su código fijo."""
+    require_editor(actor)
+    with transaction.atomic():
+        cultivo = (
+            Cultivo.objects.select_for_update()
+            .filter(pk=cultivo_id, creado_por=actor)
+            .first()
+        )
+        if cultivo is None:
+            raise PermissionDenied("Solo podés editar los cultivos que agregaste.")
+        datos = _validar_datos_cultivo(
+            nombre=nombre, tipo=tipo, duracion_dias=duracion_dias,
+            siembra_inicio_fecha=siembra_inicio_fecha,
+            siembra_fin_fecha=siembra_fin_fecha, rendimientos=rendimientos,
+            excluir_pk=cultivo.pk,
+        )
+        cultivo.nombre = datos["nombre"]
+        cultivo.tipo = datos["tipo"]
+        cultivo.duracion_dias = datos["duracion"]
+        cultivo.siembra_inicio = datos["siembra_inicio"]
+        cultivo.siembra_fin = datos["siembra_fin"]
+        cultivo.no_repetir_sin_intermedio = bool(no_repetir)
+        cultivo.save(update_fields=[
+            "nombre", "tipo", "duracion_dias",
+            "siembra_inicio", "siembra_fin", "no_repetir_sin_intermedio",
+        ])
+        for suelo in TipoSuelo.objects.all():
+            rend_val = float(datos["rendimientos"].get(suelo.id, 0.0))
+            RendimientoCultivoSuelo.objects.update_or_create(
+                cultivo=cultivo, tipo_suelo=suelo, defaults={"valor": rend_val},
+            )
+            RendimientoCultivoSueloUsuario.objects.filter(
+                usuario=actor, cultivo=cultivo, tipo_suelo=suelo,
+            ).update(valor=rend_val)
     return cultivo
 
 

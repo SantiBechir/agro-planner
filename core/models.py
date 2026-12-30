@@ -167,7 +167,12 @@ class Ambiente(models.Model):
     superficie_ha = models.FloatField()
 
     class Meta:
-        unique_together = ("lote", "tipo_suelo")
+        constraints = [
+            models.UniqueConstraint(
+                fields=["lote", "tipo_suelo", "rendimiento_esperado"],
+                name="unique_ambiente_lote_suelo_rendimiento",
+            )
+        ]
 
     def __str__(self):
         return (

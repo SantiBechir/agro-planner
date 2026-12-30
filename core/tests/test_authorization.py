@@ -118,9 +118,11 @@ class RoleAuthorizationTest(TestCase):
             ("post", reverse("lote_create"), self._lot_data("Nueva Parcela")),
             ("post", reverse("lote_update", args=[self.lot.pk]), self._lot_data("Alterado")),
             ("post", reverse("lote_toggle", args=[self.lot.pk]), {}),
+            ("post", reverse("lote_delete", args=[self.lot.pk]), {}),
             ("post", reverse("lote_historial_add", args=[self.lot.pk]), {"anio_inicio": "2023", "cultivo_1": self.crop.pk}),
             ("post", reverse("lote_historial_delete", args=[self.lot.pk, 2024]), {}),
             ("post", reverse("cultivo_create"), self._crop_data()),
+            ("post", reverse("cultivo_update", args=[self.crop.pk]), self._crop_data()),
             ("post", reverse("costo_list"), {f"costo_{self.cost.pk}": "999"}),
         )
         for method, url, data in requests:
@@ -208,10 +210,13 @@ class RoleAuthorizationTest(TestCase):
             reverse("lote_create"),
             reverse("lote_update", args=[self.lot.pk]),
             reverse("lote_toggle", args=[self.lot.pk]),
+            reverse("lote_delete", args=[self.lot.pk]),
             reverse("lote_historial_add", args=[self.lot.pk]),
             reverse("lote_historial_delete", args=[self.lot.pk, 2024]),
             reverse("cultivo_create"),
+            reverse("cultivo_update", args=[self.crop.pk]),
             reverse("ejecutar_optimizacion"),
+            reverse("planificacion_delete", args=[99999]),
         )
         for url in urls:
             with self.subTest(url=url):

@@ -228,3 +228,52 @@ class LimitesEnPlanificacionTest(ServiceTestCase):
         self.assertEqual(self.client.post(self.url, {}).status_code, 403)
         self.client.logout()
         self.assertEqual(self.client.post(self.url, {}).status_code, 302)
+
+
+class PlanificacionDeleteTest(ServiceTestCase):
+    def test_owner_editor_or_reader_can_delete_non_running_planificaciones(self):
+        for user in (self.editor, self.reader):
+            self.client.force_login(user)
+            for estado in (
+                Planificacion.Estado.COMPLETADO,
+                Planificacion.Estado.PENDIENTE,
+                Planificacion.Estado.ERROR,
+            ):
+                plan = Planificacion.objects.create(
+                    nombre=f"Plan {user.pk} {estado}",
+                    usuario=user,
+                    estado=estado,
+                )
+                url = reverse("planificacion_delete", args=[plan.pk])
+                with self.subTest(user=user.email, estado=estado):
+                    response = self.client.post(url)
+                    self.assertEqual(response.status_code, 200)
+                    self.assertContains(response, f"Planificación «{plan.nombre}» eliminada.")
+                    self.assertFalse(Planificacion.objects.filter(pk=plan.pk).exists())
+
+    def test_running_planificacion_cannot_be_deleted_and_hides_button(self):
+        running = Planificacion.objects.create(
+            nombre="Plan Activo",
+            usuario=self.editor,
+            estado=Planificacion.Estado.EJECUTANDO,
+        )
+        self.client.force_login(self.editor)
+        list_resp = self.client.get(reverse("planificacion_list"))
+        self.assertContains(list_resp, "En ejecución")
+        self.assertNotContains(list_resp, reverse("planificacion_delete", args=[running.pk]))
+
+        del_resp = self.client.post(reverse("planificacion_delete", args=[running.pk]))
+        self.assertEqual(del_resp.status_code, 200)
+        self.assertContains(del_resp, "mientras se está ejecutando")
+        self.assertTrue(Planificacion.objects.filter(pk=running.pk).exists())
+
+    def test_other_user_gets_404_when_deleting_foreign_planificacion(self):
+        plan = Planificacion.objects.create(
+            nombre="Privado",
+            usuario=self.editor,
+            estado=Planificacion.Estado.COMPLETADO,
+        )
+        self.client.force_login(self.reader)
+        response = self.client.post(reverse("planificacion_delete", args=[plan.pk]))
+        self.assertEqual(response.status_code, 404)
+        self.assertTrue(Planificacion.objects.filter(pk=plan.pk).exists())

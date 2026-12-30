@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta
+import json
 import logging
 
 from django.contrib import messages
@@ -6,11 +7,17 @@ from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
 from django.db.models import Count, Prefetch, Q
 from django.shortcuts import get_object_or_404, render
+from django.urls import reverse
 from django.views.decorators.http import require_POST
 
 from accounts.roles import editor_required
 from core.models import ConfiguracionCultivoUsuario, Cultivo, RendimientoCultivoSuelo, TipoSuelo
-from core.services.cultivos import crear_cultivo, cultivos_habilitados_para_usuario, eliminar_cultivo
+from core.services.cultivos import (
+    actualizar_cultivo,
+    crear_cultivo,
+    cultivos_habilitados_para_usuario,
+    eliminar_cultivo,
+)
 from core.services.costos import costos_para_usuario
 
 logger = logging.getLogger(__name__)
@@ -43,7 +50,14 @@ def _fecha_siembra_post(post, prefijo):
 
 
 @login_required(login_url="login")
-def cultivo_list(request, form_data=None, open_modal=False):
+def cultivo_list(
+    request,
+    form_data=None,
+    open_modal=False,
+    edit_form_data=None,
+    open_edit_modal=False,
+    edit_error=None,
+):
     cultivos = list(
         Cultivo.objects.exclude(
             Q(codigo__icontains="BARBECHO") | Q(nombre__icontains="BARBECHO")
@@ -108,6 +122,21 @@ def cultivo_list(request, form_data=None, open_modal=False):
             }
             for r in cultivo.rendimientos_ordenados
         ]
+        if cultivo.creado_por_id == request.user.pk:
+            cultivo.edit_payload = json.dumps({
+                "url": reverse("cultivo_update", args=[cultivo.pk]),
+                "nombre": cultivo.nombre,
+                "tipo": cultivo.tipo,
+                "duracion_dias": str(cultivo.duracion_dias),
+                "inicio_dia": str(st_date.day),
+                "inicio_mes": str(st_date.month),
+                "fin_dia": str(ht_date.day),
+                "fin_mes": str(ht_date.month),
+                "no_repetir": bool(cultivo.no_repetir_sin_intermedio),
+                "rendimientos": {
+                    str(r.tipo_suelo_id): r.valor for r in cultivo.rendimientos_ordenados
+                },
+            })
 
     return render(
         request,
@@ -119,6 +148,9 @@ def cultivo_list(request, form_data=None, open_modal=False):
             "dias_mes": range(1, 32),
             "form_data": form_data,
             "open_modal": open_modal,
+            "edit_form_data": edit_form_data,
+            "open_edit_modal": open_edit_modal,
+            "edit_error": edit_error,
         }
     )
 
@@ -146,7 +178,54 @@ def cultivo_create(request):
         logger.exception("Error interno al crear un cultivo")
         messages.error(request, "No se pudo crear el cultivo. Intentá nuevamente o contactá al administrador.")
         return cultivo_list(request, form_data=form_data, open_modal=True)
-    messages.success(request, f"Cultivo {cultivo.codigo} creado. Completa sus precios y costos antes de habilitarlo.")
+    messages.success(request, f"Cultivo {cultivo.nombre} creado. Completa sus precios y costos antes de habilitarlo.")
+    return cultivo_list(request)
+
+
+@login_required(login_url="login")
+@editor_required
+@require_POST
+def cultivo_update(request, pk):
+    suelo_ids = list(TipoSuelo.objects.values_list("id", flat=True))
+    no_repetir = request.POST.get("no_repetir_sin_intermedio") == "on"
+    edit_payload = {
+        "url": reverse("cultivo_update", args=[pk]),
+        "nombre": (request.POST.get("nombre") or "").strip(),
+        "tipo": request.POST.get("tipo") or "principal",
+        "duracion_dias": request.POST.get("duracion_dias") or "",
+        "inicio_dia": request.POST.get("siembra_inicio_dia") or "",
+        "inicio_mes": request.POST.get("siembra_inicio_mes") or "",
+        "fin_dia": request.POST.get("siembra_fin_dia") or "",
+        "fin_mes": request.POST.get("siembra_fin_mes") or "",
+        "no_repetir": no_repetir,
+        "rendimientos": {
+            str(suelo_id): request.POST.get(f"rendimiento_{suelo_id}", "")
+            for suelo_id in suelo_ids
+        },
+    }
+    try:
+        cultivo = actualizar_cultivo(
+            request.user,
+            cultivo_id=pk,
+            nombre=request.POST.get("nombre"),
+            tipo=request.POST.get("tipo"),
+            duracion_dias=request.POST.get("duracion_dias"),
+            siembra_inicio_fecha=_fecha_siembra_post(request.POST, "siembra_inicio"),
+            siembra_fin_fecha=_fecha_siembra_post(request.POST, "siembra_fin"),
+            no_repetir=no_repetir,
+            rendimientos={
+                suelo_id: request.POST.get(f"rendimiento_{suelo_id}", 0.0)
+                for suelo_id in suelo_ids
+            },
+        )
+    except ValidationError as exc:
+        return cultivo_list(
+            request,
+            edit_form_data=edit_payload,
+            open_edit_modal=True,
+            edit_error=exc.messages[0],
+        )
+    messages.success(request, f"Cultivo {cultivo.nombre} actualizado.")
     return cultivo_list(request)
 
 

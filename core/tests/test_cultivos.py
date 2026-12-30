@@ -1,4 +1,5 @@
-from core.models import ConfiguracionCultivoUsuario
+from django.urls import reverse
+from core.models import ConfiguracionCultivoUsuario, RendimientoCultivoSueloUsuario
 from django.db import connection
 from django.test import TestCase, RequestFactory
 from django.test.utils import CaptureQueriesContext
@@ -71,6 +72,7 @@ class CultivoListDirectTest(TestCase):
         self.assertNotIn(f"ID: {self.cultivo.id}", html)
         self.assertIn("Habilitado", html)
         self.assertIn("De Renta", html)
+        self.assertIn("Precargado", html)
         self.assertNotIn(">\n            Principal\n", html)
 
     def test_non_repeating_badge_uses_evitar_repetir_text(self):
@@ -337,3 +339,119 @@ class CultivoCreateDirectTest(TestCase):
         setattr(request_bad, "_messages", DummyStorage(request_bad))
         cultivo_create(request_bad)
         self.assertFalse(Cultivo.objects.filter(codigo="INVALIDO").exists())
+
+    def test_origin_badges_and_edit_own_crop_keeps_codigo_immutable(self):
+        self.client.force_login(self.user)
+        precargado = Cultivo.objects.create(
+            codigo="TRIGO_BASE",
+            nombre="Trigo Base",
+            tipo=Cultivo.Tipo.PRINCIPAL,
+            duracion_dias=120,
+            siembra_inicio=10,
+            siembra_fin=70,
+        )
+        otro_editor = User.objects.create_user(
+            email="otro_editor@example.com", first_name="Otro", last_name="Editor", password="password"
+        )
+        set_functional_role(otro_editor, EDITOR_ROLE)
+        ajeno = Cultivo.objects.create(
+            codigo="POROTO_AJENO",
+            nombre="Poroto Ajeno",
+            creado_por=otro_editor,
+            tipo=Cultivo.Tipo.PRINCIPAL,
+            duracion_dias=110,
+            siembra_inicio=100,
+            siembra_fin=160,
+        )
+        self.client.post(reverse("cultivo_create"), {
+            "nombre": "Frijol Blanco",
+            "tipo": "principal",
+            "duracion_dias": "100",
+            "siembra_inicio_dia": "16",
+            "siembra_inicio_mes": "6",
+            "siembra_fin_dia": "16",
+            "siembra_fin_mes": "9",
+            f"rendimiento_{self.suelo1.id}": "2.0",
+        })
+        propio = Cultivo.objects.get(codigo="FRIJOL BLANCO")
+        RendimientoCultivoSueloUsuario.objects.create(
+            usuario=self.user, cultivo=propio, tipo_suelo=self.suelo1, valor=2.1
+        )
+
+        # Badges de origen y botón Editar solo en el cultivo propio
+        html = self.client.get(reverse("cultivo_list")).content.decode("utf-8")
+        self.assertIn("Precargado", html)
+        self.assertIn("Propio", html)
+        self.assertIn("De usuario", html)
+        self.assertIn(f'aria-label="Editar cultivo {propio.nombre}"', html)
+        self.assertNotIn(f'aria-label="Editar cultivo {precargado.nombre}"', html)
+        self.assertNotIn(f'aria-label="Editar cultivo {ajeno.nombre}"', html)
+
+        # Editar cultivo propio (en toneladas)
+        edit_url = reverse("cultivo_update", args=[propio.pk])
+        response = self.client.post(edit_url, {
+            "nombre": "Poroto Blanco",
+            "tipo": "secundario",
+            "duracion_dias": "115",
+            "siembra_inicio_dia": "1",
+            "siembra_inicio_mes": "7",
+            "siembra_fin_dia": "31",
+            "siembra_fin_mes": "8",
+            "no_repetir_sin_intermedio": "on",
+            f"rendimiento_{self.suelo1.id}": "2,75",
+        })
+        self.assertEqual(response.status_code, 200)
+        propio.refresh_from_db()
+        # Código inmutable para no romper snapshots históricos
+        self.assertEqual(propio.codigo, "FRIJOL BLANCO")
+        self.assertEqual(propio.nombre, "Poroto Blanco")
+        self.assertEqual(propio.tipo, Cultivo.Tipo.SECUNDARIO)
+        self.assertEqual(propio.duracion_dias, 115)
+        self.assertTrue(propio.no_repetir_sin_intermedio)
+        self.assertAlmostEqual(
+            RendimientoCultivoSuelo.objects.get(cultivo=propio, tipo_suelo=self.suelo1).valor,
+            2.75,
+        )
+        self.assertAlmostEqual(
+            RendimientoCultivoSueloUsuario.objects.get(
+                usuario=self.user, cultivo=propio, tipo_suelo=self.suelo1
+            ).valor,
+            2.75,
+        )
+        self.assertContains(response, "POROTO BLANCO")
+
+        # Nombre duplicado reabre modal de edición sin alterar el cultivo
+        dup_resp = self.client.post(edit_url, {
+            "nombre": "Trigo Base",
+            "tipo": "principal",
+            "duracion_dias": "115",
+            "siembra_inicio_dia": "1",
+            "siembra_inicio_mes": "7",
+            "siembra_fin_dia": "31",
+            "siembra_fin_mes": "8",
+            f"rendimiento_{self.suelo1.id}": "2.75",
+        })
+        self.assertEqual(dup_resp.status_code, 200)
+        self.assertContains(dup_resp, "Ya existe un cultivo con el nombre")
+        propio.refresh_from_db()
+        self.assertEqual(propio.nombre, "Poroto Blanco")
+
+        # No puede editar cultivo precargado ni ajeno (403)
+        self.assertEqual(
+            self.client.post(reverse("cultivo_update", args=[precargado.pk]), {
+                "nombre": "Hack", "tipo": "principal", "duracion_dias": "90",
+                "siembra_inicio_dia": "1", "siembra_inicio_mes": "6",
+                "siembra_fin_dia": "1", "siembra_fin_mes": "7",
+                f"rendimiento_{self.suelo1.id}": "1",
+            }).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post(reverse("cultivo_update", args=[ajeno.pk]), {
+                "nombre": "Hack", "tipo": "principal", "duracion_dias": "90",
+                "siembra_inicio_dia": "1", "siembra_inicio_mes": "6",
+                "siembra_fin_dia": "1", "siembra_fin_mes": "7",
+                f"rendimiento_{self.suelo1.id}": "1",
+            }).status_code,
+            403,
+        )

@@ -771,17 +771,31 @@ def persist_input_v51(data: InputV51Data, usuario) -> ImportStats:
             Lote, {"usuario": usuario, "codigo": code},
             {"nombre": code, **params, "tipo_suelo": soils[dominant]}, stats, "Lote",
         )
-        imported_soils = []
+        imported_keys = set()
         for soil_code in data.suelos:
             proportion = data.proporciones[(code, soil_code)]
             if proportion <= 0:
                 continue
-            imported_soils.append(soils[soil_code].pk)
-            _upsert(Ambiente, {"lote": lots[code], "tipo_suelo": soils[soil_code]}, {
-                "superficie_ha": params["superficie_ha"] * proportion,
-                "rendimiento_esperado": data.productividades[(code, soil_code)],
-            }, stats, "Ambiente")
-        _delete_queryset(lots[code].ambientes.exclude(tipo_suelo_id__in=imported_soils), stats, "Ambiente")
+            rend = data.productividades[(code, soil_code)]
+            imported_keys.add((soils[soil_code].pk, rend))
+            _upsert(
+                Ambiente,
+                {
+                    "lote": lots[code],
+                    "tipo_suelo": soils[soil_code],
+                    "rendimiento_esperado": rend,
+                },
+                {"superficie_ha": params["superficie_ha"] * proportion},
+                stats,
+                "Ambiente",
+            )
+        stale_ids = [
+            amb.pk
+            for amb in lots[code].ambientes.all()
+            if (amb.tipo_suelo_id, amb.rendimiento_esperado) not in imported_keys
+        ]
+        if stale_ids:
+            _delete_queryset(lots[code].ambientes.filter(pk__in=stale_ids), stats, "Ambiente")
     stats.disabled["Lote"] += Lote.objects.filter(usuario=usuario, habilitado=True).exclude(codigo__in=data.lotes).update(habilitado=False)
     for crop in crops.values():
         _upsert(ConfiguracionCultivoUsuario, {"usuario": usuario, "cultivo": crop},

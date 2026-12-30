@@ -20,7 +20,7 @@ from core.services.limites import limites_para_usuario
 from accounts.roles import editor_required, has_editor_access
 from django.http import HttpResponse
 from django.utils.html import escape
-from core.services.planificaciones import solicitar_planificacion
+from core.services.planificaciones import eliminar_planificacion, solicitar_planificacion
 from core.services.reporte_planificacion import ReporteNoDisponible, construir_reporte
 from core.services.planificacion_escenario import opciones_planificacion
 from core.services.orden_lotes import clave_codigo_lote
@@ -76,6 +76,21 @@ def planificacion_list(request):
         "core/planificaciones.html",
         {"planificaciones": planificaciones},
     )
+
+
+@login_required(login_url="login")
+@require_POST
+def planificacion_delete(request, pk):
+    get_object_or_404(Planificacion, pk=pk, usuario=request.user)
+    try:
+        nombre = eliminar_planificacion(request.user, pk)
+    except Planificacion.DoesNotExist:
+        messages.error(request, "La planificación ya no existe.")
+    except ValidationError as exc:
+        messages.error(request, exc.messages[0])
+    else:
+        messages.success(request, f"Planificación «{nombre}» eliminada.")
+    return planificacion_list(request)
 
 
 def _configuracion_response(request, errores=None):

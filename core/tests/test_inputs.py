@@ -1,7 +1,7 @@
 from .support import test_usuario
 from core.models import ConfiguracionCultivoUsuario
 from django.test import TestCase
-from core.models import Cultivo, TipoSuelo, Lote, TipoCosto, Costo, Campania, CampaniaHistorica, HistorialLoteCultivo, LimiteSuperficieCultivoCampania
+from core.models import Ambiente, Cultivo, TipoSuelo, Lote, TipoCosto, Costo, Campania, CampaniaHistorica, HistorialLoteCultivo, LimiteSuperficieCultivoCampania
 from core.services.optimization_inputs import build_pyomo_input_data
 from core.services.costos import COMPONENTES_SIEMBRA
 
@@ -185,3 +185,28 @@ class OptimizationInputsTest(TestCase):
         self.assertEqual(data["sc_dict"][("TRIGO", "C1")], 150)
         self.assertEqual(data["minha_dict"][("TRIGO", "C1")], 15)
         self.assertEqual(data["maxha_dict"][("TRIGO", "C1")], 120)
+
+    def test_same_soil_ambientes_aggregate_ep_and_area_weighted_py(self):
+        s1 = TipoSuelo.objects.create(codigo="S1", nombre="Molisol")
+        s2 = TipoSuelo.objects.create(codigo="S2", nombre="Alfisol")
+        lote = Lote.objects.create(
+            usuario=test_usuario(),
+            codigo="J1",
+            nombre="Lote Mixto",
+            superficie_ha=200,
+            max_cultivos_principales=10,
+            max_cultivos_secundarios=10,
+            tipo_suelo=s1,
+            habilitado=True,
+        )
+        # Mismo suelo S1 con dos rendimientos: 40 ha Alto (1.2) + 60 ha Bajo (0.8) -> 100 ha, py ponderado = 0.96
+        Ambiente.objects.create(lote=lote, tipo_suelo=s1, rendimiento_esperado="A", superficie_ha=40)
+        Ambiente.objects.create(lote=lote, tipo_suelo=s1, rendimiento_esperado="B", superficie_ha=60)
+        Ambiente.objects.create(lote=lote, tipo_suelo=s2, rendimiento_esperado="M", superficie_ha=100)
+
+        data = build_pyomo_input_data(test_usuario())
+
+        self.assertAlmostEqual(data["ep_dict"][("J1", "S1")], 0.5)
+        self.assertAlmostEqual(data["py_dict"][("J1", "S1")], 0.96)
+        self.assertAlmostEqual(data["ep_dict"][("J1", "S2")], 0.5)
+        self.assertAlmostEqual(data["py_dict"][("J1", "S2")], 1.0)

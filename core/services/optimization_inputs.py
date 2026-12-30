@@ -223,14 +223,26 @@ def build_pyomo_input_data(usuario, *, escenario=None):
             minha_dict[key], maxha_dict[key] = 0, sum(ha.values()) * len(tc_dict[camp])
 
     # Proporción y productividad por ambiente; lotes sin ambientes usan su suelo.
+    # Cuando un lote tiene varios ambientes del mismo suelo con distinto nivel de
+    # rendimiento, se suma la superficie del suelo y se pondera su productividad.
+    factores_rinde = {"A": 1.2, "M": 1.0, "B": 0.8}
     ep_dict, py_dict = {}, {}
-    for lote in lotes_habilitados.prefetch_related('ambientes__tipo_suelo'):
+    for lote in lotes_habilitados.prefetch_related("ambientes__tipo_suelo"):
         ambientes = list(lote.ambientes.all())
         if ambientes:
+            acum_ha = {}
+            acum_prod = {}
             for ambiente in ambientes:
-                key = (lote.codigo, ambiente.tipo_suelo.codigo)
-                ep_dict[key] = ambiente.superficie_ha / lote.superficie_ha
-                py_dict[key] = {'A': 1.2, 'M': 1.0, 'B': 0.8}[ambiente.rendimiento_esperado]
+                suelo_cod = ambiente.tipo_suelo.codigo
+                ha_amb = ambiente.superficie_ha
+                acum_ha[suelo_cod] = acum_ha.get(suelo_cod, 0.0) + ha_amb
+                acum_prod[suelo_cod] = acum_prod.get(suelo_cod, 0.0) + (
+                    ha_amb * factores_rinde[ambiente.rendimiento_esperado]
+                )
+            for suelo_cod, ha_suelo in acum_ha.items():
+                key = (lote.codigo, suelo_cod)
+                ep_dict[key] = ha_suelo / lote.superficie_ha
+                py_dict[key] = acum_prod[suelo_cod] / ha_suelo if ha_suelo > 0 else 1.0
         else:
             key = (lote.codigo, lote.tipo_suelo.codigo)
             ep_dict[key], py_dict[key] = 1.0, 1.0

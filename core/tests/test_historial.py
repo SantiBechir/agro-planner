@@ -2,7 +2,7 @@ from django.test import TestCase, RequestFactory
 from django.contrib.auth import get_user_model
 from core.views import lote_list, lote_historial_add, lote_historial_delete
 from accounts.roles import EDITOR_ROLE, set_functional_role
-from core.models import Cultivo, TipoSuelo, Lote, CampaniaHistorica, HistorialLoteCultivo
+from core.models import Ambiente, Cultivo, RendimientoCultivoSuelo, TipoSuelo, Lote, CampaniaHistorica, HistorialLoteCultivo
 from .support import RecordingMessages
 
 
@@ -354,3 +354,122 @@ class LoteListHistorialGroupingTest(TestCase):
         self.assertIn(f'/lotes/{self.lote.id}/editar/', html)
         self.assertIn("Editar campaña", html)
         self.assertIn(f'/lotes/{self.lote.id}/historial/2024/eliminar/', html)
+
+
+class HistorialRendimientoAtipicoTest(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            email="rinde_atipico@example.com",
+            first_name="Test",
+            last_name="User",
+            password="password",
+            unidad_masa="kg",
+        )
+        set_functional_role(self.user, EDITOR_ROLE)
+        self.factory = RequestFactory()
+        self.suelo = TipoSuelo.objects.create(codigo="S1", nombre="Molisol")
+        self.lote = Lote.objects.create(
+            usuario=self.user,
+            codigo="J1",
+            nombre="Parcela Norte",
+            superficie_ha=100,
+            max_cultivos_principales=10,
+            max_cultivos_secundarios=10,
+            tipo_suelo=self.suelo,
+        )
+        Ambiente.objects.create(
+            lote=self.lote, tipo_suelo=self.suelo, rendimiento_esperado="M", superficie_ha=100
+        )
+        self.trigo = Cultivo.objects.create(
+            codigo="TRIGO", nombre="Trigo", tipo=Cultivo.Tipo.PRINCIPAL,
+            duracion_dias=120, siembra_inicio=10, siembra_fin=90,
+        )
+        # Base 3.0 t/ha -> rango esperable [900, 5400] kg/ha ([0.90, 5.40] t/ha)
+        RendimientoCultivoSuelo.objects.create(
+            cultivo=self.trigo, tipo_suelo=self.suelo, valor=3.0
+        )
+        self.servicio = Cultivo.objects.create(
+            codigo="VICIA", nombre="Vicia CS", tipo=Cultivo.Tipo.SECUNDARIO,
+            duracion_dias=120, siembra_inicio=10, siembra_fin=90,
+        )
+        RendimientoCultivoSuelo.objects.create(
+            cultivo=self.servicio, tipo_suelo=self.suelo, valor=0.0
+        )
+
+    def _post_historial(self, data):
+        request = self.factory.post(f"/lotes/{self.lote.id}/historial/", data)
+        request.user = self.user
+        request._messages = RecordingMessages()
+        return lote_historial_add(request, pk=self.lote.id), request._messages
+
+    def test_yield_within_expected_range_saves_immediately(self):
+        response, msgs = self._post_historial({
+            "anio_inicio": "2024",
+            "cultivo_1": str(self.trigo.id),
+            "rendimiento_1": "3200",
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn("Rendimiento fuera de rango", response.content.decode("utf-8"))
+        self.assertIn("Historial de 2024/2025 cargado", msgs.text())
+        self.assertEqual(HistorialLoteCultivo.objects.get().rendimiento_kg_ha, 3200.0)
+
+    def test_out_of_range_yield_prompts_confirmation_and_saves_only_when_confirmed(self):
+        # Muy alto (e.g. error de carga en kg/ha)
+        response, _ = self._post_historial({
+            "anio_inicio": "2024",
+            "cultivo_1": str(self.trigo.id),
+            "rendimiento_1": "15000",
+        })
+        html = response.content.decode("utf-8")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("Rendimiento fuera de rango", html)
+        self.assertIn("Sí, es válido y guardar", html)
+        self.assertIn('name="confirmar_rinde" value="1"', html)
+        self.assertIn("15.000 kg/ha", html)
+        self.assertIn("900 a 5.400 kg/ha", html)
+        self.assertFalse(HistorialLoteCultivo.objects.exists())
+
+        # Muy bajo (sequía extrema: 200 kg/ha)
+        response_low, _ = self._post_historial({
+            "anio_inicio": "2024",
+            "cultivo_1": str(self.trigo.id),
+            "rendimiento_1": "200",
+        })
+        self.assertIn("Rendimiento fuera de rango", response_low.content.decode("utf-8"))
+        self.assertFalse(HistorialLoteCultivo.objects.exists())
+
+        # Confirmando explícitamente sí guarda el valor atípico
+        response_ok, msgs = self._post_historial({
+            "anio_inicio": "2024",
+            "cultivo_1": str(self.trigo.id),
+            "rendimiento_1": "200",
+            "confirmar_rinde": "1",
+        })
+        self.assertEqual(response_ok.status_code, 200)
+        self.assertIn("Historial de 2024/2025 cargado", msgs.text())
+        self.assertEqual(HistorialLoteCultivo.objects.get().rendimiento_kg_ha, 200.0)
+
+    def test_unit_confusion_in_tonnes_triggers_warning_and_confirms_cleanly(self):
+        self.user.unidad_masa = "t"
+        self.user.save(update_fields=["unidad_masa"])
+        # Usuario ingresa 3200 pensando en kg/ha cuando su unidad es t/ha
+        response, _ = self._post_historial({
+            "anio_inicio": "2024",
+            "cultivo_1": str(self.trigo.id),
+            "rendimiento_1": "3200",
+        })
+        html = response.content.decode("utf-8")
+        self.assertIn("Rendimiento fuera de rango", html)
+        self.assertIn("0,90 a 5,40 t/ha", html)
+        self.assertFalse(HistorialLoteCultivo.objects.exists())
+
+    def test_crop_without_positive_base_yield_skips_range_warning(self):
+        response, msgs = self._post_historial({
+            "anio_inicio": "2024",
+            "cultivo_1": str(self.servicio.id),
+            "rendimiento_1": "100",
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn("Rendimiento fuera de rango", response.content.decode("utf-8"))
+        self.assertIn("Historial de 2024/2025 cargado", msgs.text())
+        self.assertEqual(HistorialLoteCultivo.objects.get().rendimiento_kg_ha, 100.0)

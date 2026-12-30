@@ -161,3 +161,23 @@ def solicitar_planificacion(actor, *, nombre, seleccion=None):
             nombre=nombre, usuario=actor, estado=Planificacion.Estado.PENDIENTE,
             escenario=escenario or {}, datos_entrada=congelar_entradas(data, actor),
         )
+
+
+def eliminar_planificacion(actor, planificacion_id):
+    """Elimina una planificación del usuario si no se encuentra en ejecución."""
+    require_authenticated(actor)
+    with transaction.atomic():
+        planificacion = (
+            Planificacion.objects.select_for_update()
+            .filter(pk=planificacion_id, usuario=actor)
+            .first()
+        )
+        if planificacion is None:
+            raise Planificacion.DoesNotExist
+        if planificacion.estado == Planificacion.Estado.EJECUTANDO:
+            raise ValidationError(
+                "No se puede eliminar una planificación mientras se está ejecutando."
+            )
+        nombre = planificacion.nombre
+        planificacion.delete()
+    return nombre
